@@ -398,3 +398,66 @@ fn a_page_tells_where_text_is_typed_and_takes_composed_text() {
     engine.send(json!({"do": "run", "script": "document.activeElement.blur()", "call": 9}));
     engine.wait(|event| event["event"] == "field" && event["field"].is_null());
 }
+
+fn copied_with_sentinel(engine: &mut Engine, cuts: bool) -> Vec<Value> {
+    engine.seen.clear();
+    engine.send(json!({"do": "copy", "cuts": cuts}));
+    assert_eq!(engine.call("return true", json!({}), true)["value"], true);
+    assert_eq!(engine.call("line.focus(); line.value = 'copy-sentinel'; line.select(); return document.activeElement === line", json!({}), false)["value"], true);
+    engine.send(json!({"do": "copy"}));
+    engine.wait(|event| event["event"] == "copied" && event["text"] == "copy-sentinel");
+    engine.seen.iter().filter(|event| event["event"] == "copied").map(|event| event["text"].clone()).collect()
+}
+
+#[test]
+fn copies_selection_inside_a_same_origin_frame() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/form");
+    engine.send(json!({"do": "focus", "value": true}));
+    let focus = engine.call("const doc = inner.contentDocument, field = doc.querySelector('input'); field.value = 'pre nested post'; field.focus(); field.setSelectionRange(4, 10); return [document.activeElement === inner, doc.activeElement === field, field.value.slice(field.selectionStart, field.selectionEnd)]", json!({}), false);
+    assert_eq!(focus["value"], json!([true, true, "nested"]));
+    assert_eq!(copied_with_sentinel(&mut engine, false), vec![json!("nested"), json!("copy-sentinel")], "focused iframe copy");
+}
+
+#[test]
+fn copies_nested_frames_and_cuts_the_still_focused_field() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/form");
+    engine.send(json!({"do": "focus", "value": true}));
+    let focus = engine.call("line.value = 'untouched'; const doc = inner.contentDocument, deep = doc.createElement('iframe'); deep.id = 'deep'; deep.src = 'app://site/form-frame'; await new Promise(done => { deep.onload = done; doc.body.append(deep); }); const nested = deep.contentDocument, field = nested.querySelector('input'); field.value = 'pre nested post'; field.focus(); field.setSelectionRange(4, 10); return [document.activeElement === inner, doc.activeElement === deep, nested.activeElement === field]", json!({}), false);
+    assert_eq!(focus["value"], json!([true, true, true]));
+    engine.send(json!({"do": "copy", "cuts": true}));
+    assert_eq!(engine.until("copied")["text"], "nested");
+    let after = engine.call("const field = inner.contentDocument.getElementById('deep').contentDocument.querySelector('input'); for (let i = 0; i !== 30 && field.value === 'pre nested post'; ++i) await new Promise(done => setTimeout(done, 10)); return [field.value, field.ownerDocument.activeElement === field, line.value]", json!({}), false);
+    assert_eq!(after["value"], json!(["pre  post", true, "untouched"]));
+
+    let rich = engine.call("const doc = inner.contentDocument, edit = doc.createElement('div'); edit.contentEditable = 'true'; edit.textContent = 'pre rich post'; doc.body.append(edit); edit.focus(); const range = doc.createRange(); range.setStart(edit.firstChild, 4); range.setEnd(edit.firstChild, 8); doc.getSelection().removeAllRanges(); doc.getSelection().addRange(range); return [document.activeElement === inner, doc.activeElement === edit, doc.getSelection().toString()]", json!({}), false);
+    assert_eq!(rich["value"], json!([true, true, "rich"]));
+    assert_eq!(copied_with_sentinel(&mut engine, false), vec![json!("rich"), json!("copy-sentinel")]);
+    let top = engine.call("rich.focus(); rich.textContent = 'top rich'; const range = document.createRange(); range.selectNodeContents(rich); getSelection().removeAllRanges(); getSelection().addRange(range); return getSelection().toString()", json!({}), false);
+    assert_eq!(top["value"], "top rich");
+    assert_eq!(copied_with_sentinel(&mut engine, false), vec![json!("top rich"), json!("copy-sentinel")]);
+}
+
+#[test]
+fn copy_and_cut_ignore_password_inaccessible_and_empty_selections() {
+    let mut engine = Engine::start(json!({}));
+    engine.load("app://site/form");
+    engine.send(json!({"do": "focus", "value": true}));
+    for cuts in [false, true] {
+        let focused = engine.call("const doc = inner.contentDocument, field = doc.querySelector('input'); field.type = 'password'; field.value = 'synthetic-only'; field.focus(); field.select(); return [document.activeElement === inner, doc.activeElement === field]", json!({}), false);
+        assert_eq!(focused["value"], json!([true, true]));
+        assert_eq!(copied_with_sentinel(&mut engine, cuts), vec![json!("copy-sentinel")]);
+        assert_eq!(engine.call("return inner.contentDocument.querySelector('input').value", json!({}), false)["value"], "synthetic-only");
+    }
+    for kind in ["number", "text"] {
+        let focused = engine.call("const doc = inner.contentDocument, field = doc.querySelector('input'); field.type = kind; field.value = '42'; field.focus(); if (kind === 'text') field.setSelectionRange(1, 1); return [doc.activeElement === field, field.selectionStart, field.selectionEnd]", json!({"kind": kind}), false);
+        assert_eq!(focused["value"], if kind == "number" { json!([true, null, null]) } else { json!([true, 1, 1]) });
+        assert_eq!(copied_with_sentinel(&mut engine, true), vec![json!("copy-sentinel")]);
+        assert_eq!(engine.call("return inner.contentDocument.querySelector('input').value", json!({}), false)["value"], "42");
+    }
+
+    let opaque = engine.call("const frame = document.createElement('iframe'); frame.id = 'opaque'; frame.setAttribute('sandbox', 'allow-scripts'); frame.srcdoc = '<input value=synthetic>'; await new Promise(done => { frame.onload = done; document.body.append(frame); }); frame.focus(); return [document.activeElement === frame, frame.contentDocument === null]", json!({}), false);
+    assert_eq!(opaque["value"], json!([true, true]));
+    assert_eq!(copied_with_sentinel(&mut engine, true), vec![json!("copy-sentinel")]);
+}
