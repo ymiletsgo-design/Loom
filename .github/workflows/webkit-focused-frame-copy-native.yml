@@ -1,0 +1,137 @@
+name: Linux WebKit focused frame copy native QA
+on:
+  push:
+    branches: [qa/webkit-focused-frame-copy-native]
+    paths: ['.github/workflows/webkit-focused-frame-copy-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  native-webkit:
+    if: github.repository == 'ymiletsgo-design/Loom' && github.event.repository.private == false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      PIN: '2b1e7bf618271a979c6cd8781bb9ca46e95dd569'
+      RUST_VERSION: '1.96.1'
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: '0'
+      QA: ${{ runner.temp }}/webkit-frame-copy-qa
+    steps:
+      - name: Materialize exact isolated patch and verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$QA"
+          python3 - <<'PY'
+          import base64, hashlib, os
+          from pathlib import Path
+          root = Path(os.environ["QA"])
+          payload = {
+              'focused-frame-selection.patch': ('b0ca92986f8fc0d854230ff56853be0ea77bb7b0dbfd60623340815d85d8589e', 'LS0tIGEvRGV2a2l0L3dlYmtpdC9zcmMvc2NyaXB0cy5ycworKysgYi9EZXZraXQvd2Via2l0L3NyYy9zY3JpcHRzLnJzCkBAIC0xLDkgKzEsMTIgQEAKIHVzZSBzZXJkZV9qc29uOjp7VmFsdWUsIGpzb259OwogCiBwdWIgY29uc3QgV09STEQ6ICZzdHIgPSAibG9vbSI7Ci1wdWIgY29uc3QgU0VMRUNURUQ6ICZzdHIgPSAiKCgpID0+IHsgY29uc3QgZmllbGQgPSBkb2N1bWVudC5hY3RpdmVFbGVtZW50OyBpZiAoZmllbGQgJiYgdHlwZW9mIGZpZWxkLnZhbHVlID09PSAnc3RyaW5nJyAmJiAnc2VsZWN0aW9uU3RhcnQnIGluIGZpZWxkKSBcCitwdWIgY29uc3QgU0VMRUNURUQ6ICZzdHIgPSAiKCgpID0+IHsgbGV0IGRvYyA9IGRvY3VtZW50LCBmaWVsZCA9IGRvYy5hY3RpdmVFbGVtZW50OyBcCisgICAgd2hpbGUgKGZpZWxkICYmIChmaWVsZC50YWdOYW1lID09PSAnSUZSQU1FJyB8fCBmaWVsZC50YWdOYW1lID09PSAnRlJBTUUnKSkgeyBcCisgICAgICAgIGNvbnN0IG5lc3RlZCA9IGZpZWxkLmNvbnRlbnREb2N1bWVudDsgaWYgKCFuZXN0ZWQpIHJldHVybiAnJzsgZG9jID0gbmVzdGVkOyBmaWVsZCA9IGRvYy5hY3RpdmVFbGVtZW50OyB9IFwKKyAgICBpZiAoZmllbGQgJiYgdHlwZW9mIGZpZWxkLnZhbHVlID09PSAnc3RyaW5nJyAmJiAnc2VsZWN0aW9uU3RhcnQnIGluIGZpZWxkKSBcCiAgICAgcmV0dXJuIGZpZWxkLnR5cGUgPT09ICdwYXNzd29yZCcgfHwgZmllbGQuc2VsZWN0aW9uU3RhcnQgPT09IG51bGwgPyAnJyA6IGZpZWxkLnZhbHVlLnNsaWNlKGZpZWxkLnNlbGVjdGlvblN0YXJ0LCBmaWVsZC5zZWxlY3Rpb25FbmQpOyBcCi0gICAgcmV0dXJuIGdldFNlbGVjdGlvbigpLnRvU3RyaW5nKCk7IH0pKCkiOworICAgIHJldHVybiBkb2MuZ2V0U2VsZWN0aW9uKCk/LnRvU3RyaW5nKCkgPz8gJyc7IH0pKCkiOwogcHViIGNvbnN0IENBUkVUOiAmc3RyID0gImxvb20tY2FyZXQiOwogY29uc3QgRVZFTlQ6ICZzdHIgPSAibG9vbS1tZXNzYWdlIjsKIAotLS0gYS9EZXZraXQvd2Via2l0L3Rlc3RzL3BhZ2VzLnJzCisrKyBiL0RldmtpdC93ZWJraXQvdGVzdHMvcGFnZXMucnMKQEAgLTM5OCwzICszOTgsNjYgQEAKICAgICBlbmdpbmUuc2VuZChqc29uISh7ImRvIjogInJ1biIsICJzY3JpcHQiOiAiZG9jdW1lbnQuYWN0aXZlRWxlbWVudC5ibHVyKCkiLCAiY2FsbCI6IDl9KSk7CiAgICAgZW5naW5lLndhaXQofGV2ZW50fCBldmVudFsiZXZlbnQiXSA9PSAiZmllbGQiICYmIGV2ZW50WyJmaWVsZCJdLmlzX251bGwoKSk7CiB9CisKK2ZuIGNvcGllZF93aXRoX3NlbnRpbmVsKGVuZ2luZTogJm11dCBFbmdpbmUsIGN1dHM6IGJvb2wpIC0+IFZlYzxWYWx1ZT4geworICAgIGVuZ2luZS5zZWVuLmNsZWFyKCk7CisgICAgZW5naW5lLnNlbmQoanNvbiEoeyJkbyI6ICJjb3B5IiwgImN1dHMiOiBjdXRzfSkpOworICAgIGFzc2VydF9lcSEoZW5naW5lLmNhbGwoInJldHVybiB0cnVlIiwganNvbiEoe30pLCB0cnVlKVsidmFsdWUiXSwgdHJ1ZSk7CisgICAgYXNzZXJ0X2VxIShlbmdpbmUuY2FsbCgibGluZS5mb2N1cygpOyBsaW5lLnZhbHVlID0gJ2NvcHktc2VudGluZWwnOyBsaW5lLnNlbGVjdCgpOyByZXR1cm4gZG9jdW1lbnQuYWN0aXZlRWxlbWVudCA9PT0gbGluZSIsIGpzb24hKHt9KSwgZmFsc2UpWyJ2YWx1ZSJdLCB0cnVlKTsKKyAgICBlbmdpbmUuc2VuZChqc29uISh7ImRvIjogImNvcHkifSkpOworICAgIGVuZ2luZS53YWl0KHxldmVudHwgZXZlbnRbImV2ZW50Il0gPT0gImNvcGllZCIgJiYgZXZlbnRbInRleHQiXSA9PSAiY29weS1zZW50aW5lbCIpOworICAgIGVuZ2luZS5zZWVuLml0ZXIoKS5maWx0ZXIofGV2ZW50fCBldmVudFsiZXZlbnQiXSA9PSAiY29waWVkIikubWFwKHxldmVudHwgZXZlbnRbInRleHQiXS5jbG9uZSgpKS5jb2xsZWN0KCkKK30KKworI1t0ZXN0XQorZm4gY29waWVzX3NlbGVjdGlvbl9pbnNpZGVfYV9zYW1lX29yaWdpbl9mcmFtZSgpIHsKKyAgICBsZXQgbXV0IGVuZ2luZSA9IEVuZ2luZTo6c3RhcnQoanNvbiEoe30pKTsKKyAgICBlbmdpbmUubG9hZCgiYXBwOi8vc2l0ZS9mb3JtIik7CisgICAgZW5naW5lLnNlbmQoanNvbiEoeyJkbyI6ICJmb2N1cyIsICJ2YWx1ZSI6IHRydWV9KSk7CisgICAgbGV0IGZvY3VzID0gZW5naW5lLmNhbGwoImNvbnN0IGRvYyA9IGlubmVyLmNvbnRlbnREb2N1bWVudCwgZmllbGQgPSBkb2MucXVlcnlTZWxlY3RvcignaW5wdXQnKTsgZmllbGQudmFsdWUgPSAncHJlIG5lc3RlZCBwb3N0JzsgZmllbGQuZm9jdXMoKTsgZmllbGQuc2V0U2VsZWN0aW9uUmFuZ2UoNCwgMTApOyByZXR1cm4gW2RvY3VtZW50LmFjdGl2ZUVsZW1lbnQgPT09IGlubmVyLCBkb2MuYWN0aXZlRWxlbWVudCA9PT0gZmllbGQsIGZpZWxkLnZhbHVlLnNsaWNlKGZpZWxkLnNlbGVjdGlvblN0YXJ0LCBmaWVsZC5zZWxlY3Rpb25FbmQpXSIsIGpzb24hKHt9KSwgZmFsc2UpOworICAgIGFzc2VydF9lcSEoZm9jdXNbInZhbHVlIl0sIGpzb24hKFt0cnVlLCB0cnVlLCAibmVzdGVkIl0pKTsKKyAgICBhc3NlcnRfZXEhKGNvcGllZF93aXRoX3NlbnRpbmVsKCZtdXQgZW5naW5lLCBmYWxzZSksIHZlYyFbanNvbiEoIm5lc3RlZCIpLCBqc29uISgiY29weS1zZW50aW5lbCIpXSwgImZvY3VzZWQgaWZyYW1lIGNvcHkiKTsKK30KKworI1t0ZXN0XQorZm4gY29waWVzX25lc3RlZF9mcmFtZXNfYW5kX2N1dHNfdGhlX3N0aWxsX2ZvY3VzZWRfZmllbGQoKSB7CisgICAgbGV0IG11dCBlbmdpbmUgPSBFbmdpbmU6OnN0YXJ0KGpzb24hKHt9KSk7CisgICAgZW5naW5lLmxvYWQoImFwcDovL3NpdGUvZm9ybSIpOworICAgIGVuZ2luZS5zZW5kKGpzb24hKHsiZG8iOiAiZm9jdXMiLCAidmFsdWUiOiB0cnVlfSkpOworICAgIGxldCBmb2N1cyA9IGVuZ2luZS5jYWxsKCJsaW5lLnZhbHVlID0gJ3VudG91Y2hlZCc7IGNvbnN0IGRvYyA9IGlubmVyLmNvbnRlbnREb2N1bWVudCwgZGVlcCA9IGRvYy5jcmVhdGVFbGVtZW50KCdpZnJhbWUnKTsgZGVlcC5pZCA9ICdkZWVwJzsgZGVlcC5zcmMgPSAnYXBwOi8vc2l0ZS9mb3JtLWZyYW1lJzsgYXdhaXQgbmV3IFByb21pc2UoZG9uZSA9PiB7IGRlZXAub25sb2FkID0gZG9uZTsgZG9jLmJvZHkuYXBwZW5kKGRlZXApOyB9KTsgY29uc3QgbmVzdGVkID0gZGVlcC5jb250ZW50RG9jdW1lbnQsIGZpZWxkID0gbmVzdGVkLnF1ZXJ5U2VsZWN0b3IoJ2lucHV0Jyk7IGZpZWxkLnZhbHVlID0gJ3ByZSBuZXN0ZWQgcG9zdCc7IGZpZWxkLmZvY3VzKCk7IGZpZWxkLnNldFNlbGVjdGlvblJhbmdlKDQsIDEwKTsgcmV0dXJuIFtkb2N1bWVudC5hY3RpdmVFbGVtZW50ID09PSBpbm5lciwgZG9jLmFjdGl2ZUVsZW1lbnQgPT09IGRlZXAsIG5lc3RlZC5hY3RpdmVFbGVtZW50ID09PSBmaWVsZF0iLCBqc29uISh7fSksIGZhbHNlKTsKKyAgICBhc3NlcnRfZXEhKGZvY3VzWyJ2YWx1ZSJdLCBqc29uIShbdHJ1ZSwgdHJ1ZSwgdHJ1ZV0pKTsKKyAgICBlbmdpbmUuc2VuZChqc29uISh7ImRvIjogImNvcHkiLCAiY3V0cyI6IHRydWV9KSk7CisgICAgYXNzZXJ0X2VxIShlbmdpbmUudW50aWwoImNvcGllZCIpWyJ0ZXh0Il0sICJuZXN0ZWQiKTsKKyAgICBsZXQgYWZ0ZXIgPSBlbmdpbmUuY2FsbCgiY29uc3QgZmllbGQgPSBpbm5lci5jb250ZW50RG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoJ2RlZXAnKS5jb250ZW50RG9jdW1lbnQucXVlcnlTZWxlY3RvcignaW5wdXQnKTsgZm9yIChsZXQgaSA9IDA7IGkgIT09IDMwICYmIGZpZWxkLnZhbHVlID09PSAncHJlIG5lc3RlZCBwb3N0JzsgKytpKSBhd2FpdCBuZXcgUHJvbWlzZShkb25lID0+IHNldFRpbWVvdXQoZG9uZSwgMTApKTsgcmV0dXJuIFtmaWVsZC52YWx1ZSwgZmllbGQub3duZXJEb2N1bWVudC5hY3RpdmVFbGVtZW50ID09PSBmaWVsZCwgbGluZS52YWx1ZV0iLCBqc29uISh7fSksIGZhbHNlKTsKKyAgICBhc3NlcnRfZXEhKGFmdGVyWyJ2YWx1ZSJdLCBqc29uIShbInByZSAgcG9zdCIsIHRydWUsICJ1bnRvdWNoZWQiXSkpOworCisgICAgbGV0IHJpY2ggPSBlbmdpbmUuY2FsbCgiY29uc3QgZG9jID0gaW5uZXIuY29udGVudERvY3VtZW50LCBlZGl0ID0gZG9jLmNyZWF0ZUVsZW1lbnQoJ2RpdicpOyBlZGl0LmNvbnRlbnRFZGl0YWJsZSA9ICd0cnVlJzsgZWRpdC50ZXh0Q29udGVudCA9ICdwcmUgcmljaCBwb3N0JzsgZG9jLmJvZHkuYXBwZW5kKGVkaXQpOyBlZGl0LmZvY3VzKCk7IGNvbnN0IHJhbmdlID0gZG9jLmNyZWF0ZVJhbmdlKCk7IHJhbmdlLnNldFN0YXJ0KGVkaXQuZmlyc3RDaGlsZCwgNCk7IHJhbmdlLnNldEVuZChlZGl0LmZpcnN0Q2hpbGQsIDgpOyBkb2MuZ2V0U2VsZWN0aW9uKCkucmVtb3ZlQWxsUmFuZ2VzKCk7IGRvYy5nZXRTZWxlY3Rpb24oKS5hZGRSYW5nZShyYW5nZSk7IHJldHVybiBbZG9jdW1lbnQuYWN0aXZlRWxlbWVudCA9PT0gaW5uZXIsIGRvYy5hY3RpdmVFbGVtZW50ID09PSBlZGl0LCBkb2MuZ2V0U2VsZWN0aW9uKCkudG9TdHJpbmcoKV0iLCBqc29uISh7fSksIGZhbHNlKTsKKyAgICBhc3NlcnRfZXEhKHJpY2hbInZhbHVlIl0sIGpzb24hKFt0cnVlLCB0cnVlLCAicmljaCJdKSk7CisgICAgYXNzZXJ0X2VxIShjb3BpZWRfd2l0aF9zZW50aW5lbCgmbXV0IGVuZ2luZSwgZmFsc2UpLCB2ZWMhW2pzb24hKCJyaWNoIiksIGpzb24hKCJjb3B5LXNlbnRpbmVsIildKTsKKyAgICBsZXQgdG9wID0gZW5naW5lLmNhbGwoInJpY2guZm9jdXMoKTsgcmljaC50ZXh0Q29udGVudCA9ICd0b3AgcmljaCc7IGNvbnN0IHJhbmdlID0gZG9jdW1lbnQuY3JlYXRlUmFuZ2UoKTsgcmFuZ2Uuc2VsZWN0Tm9kZUNvbnRlbnRzKHJpY2gpOyBnZXRTZWxlY3Rpb24oKS5yZW1vdmVBbGxSYW5nZXMoKTsgZ2V0U2VsZWN0aW9uKCkuYWRkUmFuZ2UocmFuZ2UpOyByZXR1cm4gZ2V0U2VsZWN0aW9uKCkudG9TdHJpbmcoKSIsIGpzb24hKHt9KSwgZmFsc2UpOworICAgIGFzc2VydF9lcSEodG9wWyJ2YWx1ZSJdLCAidG9wIHJpY2giKTsKKyAgICBhc3NlcnRfZXEhKGNvcGllZF93aXRoX3NlbnRpbmVsKCZtdXQgZW5naW5lLCBmYWxzZSksIHZlYyFbanNvbiEoInRvcCByaWNoIiksIGpzb24hKCJjb3B5LXNlbnRpbmVsIildKTsKK30KKworI1t0ZXN0XQorZm4gY29weV9hbmRfY3V0X2lnbm9yZV9wYXNzd29yZF9pbmFjY2Vzc2libGVfYW5kX2VtcHR5X3NlbGVjdGlvbnMoKSB7CisgICAgbGV0IG11dCBlbmdpbmUgPSBFbmdpbmU6OnN0YXJ0KGpzb24hKHt9KSk7CisgICAgZW5naW5lLmxvYWQoImFwcDovL3NpdGUvZm9ybSIpOworICAgIGVuZ2luZS5zZW5kKGpzb24hKHsiZG8iOiAiZm9jdXMiLCAidmFsdWUiOiB0cnVlfSkpOworICAgIGZvciBjdXRzIGluIFtmYWxzZSwgdHJ1ZV0geworICAgICAgICBsZXQgZm9jdXNlZCA9IGVuZ2luZS5jYWxsKCJjb25zdCBkb2MgPSBpbm5lci5jb250ZW50RG9jdW1lbnQsIGZpZWxkID0gZG9jLnF1ZXJ5U2VsZWN0b3IoJ2lucHV0Jyk7IGZpZWxkLnR5cGUgPSAncGFzc3dvcmQnOyBmaWVsZC52YWx1ZSA9ICdzeW50aGV0aWMtb25seSc7IGZpZWxkLmZvY3VzKCk7IGZpZWxkLnNlbGVjdCgpOyByZXR1cm4gW2RvY3VtZW50LmFjdGl2ZUVsZW1lbnQgPT09IGlubmVyLCBkb2MuYWN0aXZlRWxlbWVudCA9PT0gZmllbGRdIiwganNvbiEoe30pLCBmYWxzZSk7CisgICAgICAgIGFzc2VydF9lcSEoZm9jdXNlZFsidmFsdWUiXSwganNvbiEoW3RydWUsIHRydWVdKSk7CisgICAgICAgIGFzc2VydF9lcSEoY29waWVkX3dpdGhfc2VudGluZWwoJm11dCBlbmdpbmUsIGN1dHMpLCB2ZWMhW2pzb24hKCJjb3B5LXNlbnRpbmVsIildKTsKKyAgICAgICAgYXNzZXJ0X2VxIShlbmdpbmUuY2FsbCgicmV0dXJuIGlubmVyLmNvbnRlbnREb2N1bWVudC5xdWVyeVNlbGVjdG9yKCdpbnB1dCcpLnZhbHVlIiwganNvbiEoe30pLCBmYWxzZSlbInZhbHVlIl0sICJzeW50aGV0aWMtb25seSIpOworICAgIH0KKyAgICBmb3Iga2luZCBpbiBbIm51bWJlciIsICJ0ZXh0Il0geworICAgICAgICBsZXQgZm9jdXNlZCA9IGVuZ2luZS5jYWxsKCJjb25zdCBkb2MgPSBpbm5lci5jb250ZW50RG9jdW1lbnQsIGZpZWxkID0gZG9jLnF1ZXJ5U2VsZWN0b3IoJ2lucHV0Jyk7IGZpZWxkLnR5cGUgPSBraW5kOyBmaWVsZC52YWx1ZSA9ICc0Mic7IGZpZWxkLmZvY3VzKCk7IGlmIChraW5kID09PSAndGV4dCcpIGZpZWxkLnNldFNlbGVjdGlvblJhbmdlKDEsIDEpOyByZXR1cm4gW2RvYy5hY3RpdmVFbGVtZW50ID09PSBmaWVsZCwgZmllbGQuc2VsZWN0aW9uU3RhcnQsIGZpZWxkLnNlbGVjdGlvbkVuZF0iLCBqc29uISh7ImtpbmQiOiBraW5kfSksIGZhbHNlKTsKKyAgICAgICAgYXNzZXJ0X2VxIShmb2N1c2VkWyJ2YWx1ZSJdLCBpZiBraW5kID09ICJudW1iZXIiIHsganNvbiEoW3RydWUsIG51bGwsIG51bGxdKSB9IGVsc2UgeyBqc29uIShbdHJ1ZSwgMSwgMV0pIH0pOworICAgICAgICBhc3NlcnRfZXEhKGNvcGllZF93aXRoX3NlbnRpbmVsKCZtdXQgZW5naW5lLCB0cnVlKSwgdmVjIVtqc29uISgiY29weS1zZW50aW5lbCIpXSk7CisgICAgICAgIGFzc2VydF9lcSEoZW5naW5lLmNhbGwoInJldHVybiBpbm5lci5jb250ZW50RG9jdW1lbnQucXVlcnlTZWxlY3RvcignaW5wdXQnKS52YWx1ZSIsIGpzb24hKHt9KSwgZmFsc2UpWyJ2YWx1ZSJdLCAiNDIiKTsKKyAgICB9CisKKyAgICBsZXQgb3BhcXVlID0gZW5naW5lLmNhbGwoImNvbnN0IGZyYW1lID0gZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgnaWZyYW1lJyk7IGZyYW1lLmlkID0gJ29wYXF1ZSc7IGZyYW1lLnNldEF0dHJpYnV0ZSgnc2FuZGJveCcsICdhbGxvdy1zY3JpcHRzJyk7IGZyYW1lLnNyY2RvYyA9ICc8aW5wdXQgdmFsdWU9c3ludGhldGljPic7IGF3YWl0IG5ldyBQcm9taXNlKGRvbmUgPT4geyBmcmFtZS5vbmxvYWQgPSBkb25lOyBkb2N1bWVudC5ib2R5LmFwcGVuZChmcmFtZSk7IH0pOyBmcmFtZS5mb2N1cygpOyByZXR1cm4gW2RvY3VtZW50LmFjdGl2ZUVsZW1lbnQgPT09IGZyYW1lLCBmcmFtZS5jb250ZW50RG9jdW1lbnQgPT09IG51bGxdIiwganNvbiEoe30pLCBmYWxzZSk7CisgICAgYXNzZXJ0X2VxIShvcGFxdWVbInZhbHVlIl0sIGpzb24hKFt0cnVlLCB0cnVlXSkpOworICAgIGFzc2VydF9lcSEoY29waWVkX3dpdGhfc2VudGluZWwoJm11dCBlbmdpbmUsIHRydWUpLCB2ZWMhW2pzb24hKCJjb3B5LXNlbnRpbmVsIildKTsKK30K'),
+              'verify-native.py': ('304a6516109d52b98fe431eec7389cc73a49ab0b947fb5afce43ff6246bbc41e', 'aW1wb3J0IGhhc2hsaWIKaW1wb3J0IGpzb24KZnJvbSBwYXRobGliIGltcG9ydCBQYXRoCmltcG9ydCByZQppbXBvcnQgc3VicHJvY2VzcwppbXBvcnQgc3lzCmltcG9ydCB0ZW1wZmlsZQoKQ09ORklHID0ganNvbi5sb2Fkcygie1wicGluXCI6XCIyYjFlN2JmNjE4MjcxYTk3OWM2Y2Q4NzgxYmI5Y2E0NmU5NWRkNTY5XCIsXCJwcmVcIjp7XCJEZXZraXQvd2Via2l0L0NhcmdvLnRvbWxcIjpcIjU5YzVlYTI4NmYxYzdhMjhmOTMyMGU3NTcxMzcyMmIzYTVjNjQzMTdcIixcIkRldmtpdC93ZWJraXQvQ2FyZ28ubG9ja1wiOlwiNTFhZGYyMDNkN2RlYTdmZDY5OWM3Yzc1MTIzY2VjODEyYzU2NjZlNFwiLFwiRGV2a2l0L3dlYmtpdC9zcmMvY2FyZXQuanNcIjpcIjZjNjdjOGI3YTFiYjUyYjIwNGVmOWZhZWNlOTdjZjU3MWZjNWJmMjNcIixcIkRldmtpdC93ZWJraXQvc3JjL2lucHV0LnJzXCI6XCI2OGY2NzAwMTVjMWEyOTEyZDIwMmMwMDlkMDI1YTgxOWE1YmMzYThmXCIsXCJEZXZraXQvd2Via2l0L3NyYy9tYWluLnJzXCI6XCIxZjU1NzFiNTMzNTlmYmEyY2E4OTI5YmQyMjQ2YWRjY2I4NGMyZjZmXCIsXCJEZXZraXQvd2Via2l0L3NyYy9wYWdlLnJzXCI6XCI1NmJjYzEyMDA0MzJlMWJkNjkzNzYyYzM1ODNkYWUzODg4NWUwN2E4XCIsXCJEZXZraXQvd2Via2l0L3NyYy9waXhlbHMucnNcIjpcImE5OWRjMDJmM2IzYTM1ZDQwNDU1MDM4ZDdhYWRhMzc4MmVhMzEwNzBcIixcIkRldmtpdC93ZWJraXQvc3JjL3NjcmlwdHMucnNcIjpcIjczNmEyNjlkYWNjNzAwOWQ4MGJhN2QzN2EwNjI2NjM3NDA5M2FjODlcIixcIkRldmtpdC93ZWJraXQvc3JjL3dpcmUucnNcIjpcIjIzZTljMTUxYTAwOTNiMzE1NmQxYzZjNWYwNzY5NTY0MDdhY2IyOWFcIixcIkRldmtpdC93ZWJraXQvdGVzdHMvcGFnZXMucnNcIjpcIjVlN2YyOWQ0NGQ3ZWI4M2JlNjY3ODI0NzZlNWEyNzViYTFmY2RjZDZcIn0sXCJwb3N0XCI6e1wiRGV2a2l0L3dlYmtpdC9zcmMvc2NyaXB0cy5yc1wiOlwiMjdlZjFjZDc1MThhMGI3NmJlMWIyOTI3MWUyODg2MGE1M2M2ZDMzMlwiLFwiRGV2a2l0L3dlYmtpdC90ZXN0cy9wYWdlcy5yc1wiOlwiODlhZDgyMzU2MWRiMjVhMDI2NzQ3MDA0NjUxNDY5ZmQwZWNiZGI1YVwifSxcInN0b2NrXCI6W1wiYV9wYWdlX2lzX2RyYXduX2FuZF90YWtlc19jbGlja3NfdGhlX3doZWVsX2FuZF90ZXh0XCIsXCJhX2ZyYW1lX2luX2Ffc2FuZGJveF9oYXNfbm9fb3JpZ2luXCIsXCJsb2Fkc19saW5rc19hbmRfaGlzdG9yeV9jb21lX2luX29yZGVyXCIsXCJyZWZ1c2VkX3BhZ2VzX2xlYXZlX3RoZV9vbGRfYWRkcmVzc1wiLFwic2NyaXB0c19yZXR1cm5fdmFsdWVzX2FuZF9lcnJvcnNcIixcImFfcGFnZV90ZWxsc193aGVuX2FuX2VsZW1lbnRfZmlsbHNfdGhlX3NjcmVlblwiLFwiZGlhbG9nc19hbmRfd2luZG93c19hcmVfYXNrZWRfZm9yXCIsXCJyZWRpcmVjdHNfZG93bmxvYWRzX2FuZF9zdG9wc19lbmRfYXNfb25fdGhlX21hY1wiLFwiZXZlcnlfcGFnZV9ydW5zX2luX3RoZV9zYW5kYm94XCIsXCJ3aXRob3V0X3RoZV9zYW5kYm94X25vX3BhZ2Vfb3BlbnNcIixcImFfbGlzdF9vZmZlcnNfaXRzX2VudHJpZXNfYW5kX3Rha2VzX2FfY2hvaWNlXCIsXCJhX3BhZ2VfdGVsbHNfd2hlcmVfdGV4dF9pc190eXBlZF9hbmRfdGFrZXNfY29tcG9zZWRfdGV4dFwiXSxcImFkZFwiOltcImNvcGllc19zZWxlY3Rpb25faW5zaWRlX2Ffc2FtZV9vcmlnaW5fZnJhbWVcIixcImNvcGllc19uZXN0ZWRfZnJhbWVzX2FuZF9jdXRzX3RoZV9zdGlsbF9mb2N1c2VkX2ZpZWxkXCIsXCJjb3B5X2FuZF9jdXRfaWdub3JlX3Bhc3N3b3JkX2luYWNjZXNzaWJsZV9hbmRfZW1wdHlfc2VsZWN0aW9uc1wiXSxcInJlZ3Jlc3Npb25cIjpcImNvcGllc19zZWxlY3Rpb25faW5zaWRlX2Ffc2FtZV9vcmlnaW5fZnJhbWVcIixcInBhdGNoXCI6XCJiMGNhOTI5ODZmOGZjMGQ4NTQyMzBmZjU2ODUzYmUwZWE3N2JiN2IwZGJmZDYwNjIzMzQwODE1ZDg1ZDg1ODllXCJ9IikKCmRlZiByZXF1aXJlKG9rLCBtZXNzYWdlKToKICAgIGlmIG5vdCBvazoKICAgICAgICByYWlzZSBWYWx1ZUVycm9yKG1lc3NhZ2UpCgpkZWYgZ2l0KCphcmdzKToKICAgIHJldHVybiBzdWJwcm9jZXNzLmNoZWNrX291dHB1dChbImdpdCIsICphcmdzXSwgdGV4dD1UcnVlKS5zdHJpcCgpCgpkZWYgY2hlY2tfdHJlZShwaGFzZSk6CiAgICByZXF1aXJlKGdpdCgicmV2LXBhcnNlIiwgIkhFQUQiKSA9PSBDT05GSUdbInBpbiJdLCAid3Jvbmcgc291cmNlIGNvbW1pdCIpCiAgICBhY3R1YWwgPSBzZXQoZ2l0KCJscy1maWxlcyIsICJEZXZraXQvd2Via2l0Iikuc3BsaXRsaW5lcygpKQogICAgZXhwZWN0ZWQgPSBzZXQoQ09ORklHWyJwcmUiXSkKICAgICMgVGhlIGNyYXRlIGhhcyBpdHMgb3duIG1ldGFkYXRhIGZpbGVzOyBjaGVjayBleGFjdCBrbm93biBzb3VyY2UgYW5kIENhcmdvIGludmVudG9yeS4KICAgIHJlcXVpcmUoe3ggZm9yIHggaW4gYWN0dWFsIGlmIHguc3RhcnRzd2l0aCgiRGV2a2l0L3dlYmtpdC9zcmMvIikgb3IgeC5zdGFydHN3aXRoKCJEZXZraXQvd2Via2l0L3Rlc3RzLyIpIG9yIHgucnNwbGl0KCIvIiwgMSlbLTFdIGluICgiQ2FyZ28udG9tbCIsICJDYXJnby5sb2NrIil9ID09IGV4cGVjdGVkLCAiY2hhbmdlZCBjcmF0ZSBzb3VyY2UgaW52ZW50b3J5IikKICAgIGNoYW5nZWQgPSBzZXQoKQogICAgaWYgcGhhc2UgaW4gKCJyZWQiLCAiZ3JlZW4iKToKICAgICAgICBjaGFuZ2VkLmFkZCgiRGV2a2l0L3dlYmtpdC90ZXN0cy9wYWdlcy5ycyIpCiAgICBpZiBwaGFzZSA9PSAiZ3JlZW4iOgogICAgICAgIGNoYW5nZWQuYWRkKCJEZXZraXQvd2Via2l0L3NyYy9zY3JpcHRzLnJzIikKICAgIHJlcXVpcmUoc2V0KGdpdCgiZGlmZiIsICItLW5hbWUtb25seSIsICJIRUFEIikuc3BsaXRsaW5lcygpKSA9PSBjaGFuZ2VkLCAidW5leHBlY3RlZCB0cmFja2VkIGNoYW5nZXMiKQogICAgZm9yIHBhdGgsIHByZSBpbiBDT05GSUdbInByZSJdLml0ZW1zKCk6CiAgICAgICAgd2FudCA9IENPTkZJR1sicG9zdCJdW3BhdGhdIGlmIHBhdGggaW4gY2hhbmdlZCBlbHNlIHByZQogICAgICAgIHJlcXVpcmUoZ2l0KCJoYXNoLW9iamVjdCIsIHBhdGgpID09IHdhbnQsICJ3cm9uZyBibG9iICIgKyBwYXRoKQogICAgcmVxdWlyZShub3QgZ2l0KCJkaWZmIiwgIkhFQUQiLCAiLS0iLCAiKi5zd2lmdCIpLCAiU3dpZnQgY2hhbmdlZCIpCgpkZWYgcXVhbGlmeShwaGFzZSwgY29udGVudCwgc3RhdHVzKToKICAgIGV4cGVjdGVkID0gQ09ORklHWyJzdG9jayJdIGlmIHBoYXNlID09ICJzdG9jayIgZWxzZSBDT05GSUdbInN0b2NrIl0gKyBDT05GSUdbImFkZCJdCiAgICByZWQgPSBwaGFzZSA9PSAicmVkIgogICAgaWYgcmVkOgogICAgICAgIGV4cGVjdGVkID0gW0NPTkZJR1sicmVncmVzc2lvbiJdXQogICAgcm93cyA9IHJlLmZpbmRhbGwociJedGVzdCAoW0EtWmEtejAtOV9dKykgXC5cLlwuIChva3xGQUlMRUR8aWdub3JlZCkkIiwgY29udGVudCwgcmUuTSkKICAgIHJlcXVpcmUobGVuKHJvd3MpID09IGxlbihleHBlY3RlZCkgYW5kIHNldChuIGZvciBuLCBfIGluIHJvd3MpID09IHNldChleHBlY3RlZCksIGYie3BoYXNlfTogd3JvbmcgdGVzdCBpbnZlbnRvcnkge3Jvd3N9IikKICAgIHJlcXVpcmUobGVuKHNldChuIGZvciBuLCBfIGluIHJvd3MpKSA9PSBsZW4ocm93cyksIGYie3BoYXNlfTogZHVwbGljYXRlIHRlc3QiKQogICAgcmVxdWlyZShhbGwodiA9PSAoIkZBSUxFRCIgaWYgcmVkIGVsc2UgIm9rIikgZm9yIF8sIHYgaW4gcm93cyksIGYie3BoYXNlfTogd3Jvbmcgc3RhdHVzIikKICAgIGNvdW50cyA9IHJlLmZpbmRhbGwociJedGVzdCByZXN1bHQ6IChva3xGQUlMRUQpXC4gKFxkKykgcGFzc2VkOyAoXGQrKSBmYWlsZWQ7IChcZCspIGlnbm9yZWQ7IChcZCspIG1lYXN1cmVkOyAoXGQrKSBmaWx0ZXJlZCBvdXQ7IiwgY29udGVudCwgcmUuTSkKICAgIHdhbnRfY291bnRzID0gWygiRkFJTEVEIiwgIjAiLCAiMSIsICIwIiwgIjAiLCBzdHIobGVuKENPTkZJR1sic3RvY2siXSArIENPTkZJR1siYWRkIl0pIC0gMSkpXSBpZiByZWQgZWxzZSBbKCJvayIsIHN0cihsZW4oZXhwZWN0ZWQpKSwgIjAiLCAiMCIsICIwIiwgIjAiKV0KICAgIHJlcXVpcmUoY291bnRzID09IHdhbnRfY291bnRzLCBmIntwaGFzZX06IGJhZCB0ZXN0IGNvdW50cyB7Y291bnRzfSIpCiAgICByZXF1aXJlKHN0YXR1cyA9PSAoMTAxIGlmIHJlZCBlbHNlIDApLCBmIntwaGFzZX06IGJhZCBleGl0IHtzdGF0dXN9IikKICAgIGlmIHJlZDoKICAgICAgICByZXF1aXJlKCJhc3NlcnRpb24gYGxlZnQgPT0gcmlnaHRgIGZhaWxlZDogZm9jdXNlZCBpZnJhbWUgY29weSIgaW4gY29udGVudCBhbmQKICAgICAgICAgICAgICAgIHJlLnNlYXJjaChyJ15ccypsZWZ0OiBcW1N0cmluZ1woImNvcHktc2VudGluZWwiXClcXVxzKiQnLCBjb250ZW50LCByZS5NKSBhbmQKICAgICAgICAgICAgICAgIHJlLnNlYXJjaChyJ15ccypyaWdodDogXFtTdHJpbmdcKCJuZXN0ZWQiXCksIFN0cmluZ1woImNvcHktc2VudGluZWwiXClcXVxzKiQnLCBjb250ZW50LCByZS5NKSwgIm5vdCBleGFjdCBiYXNlbGluZSByZWQgKHNlbnRpbmVsIGFycml2ZWQ7IG5lc3RlZCBtaXNzaW5nKSIpCiAgICAgICAgcmVxdWlyZShjb250ZW50LmNvdW50KCJwYW5pY2tlZCBhdCAiKSA9PSAxLCAidW5leHBlY3RlZCBleHRyYSBwYW5pYyIpCiAgICBlbHNlOgogICAgICAgIHJlcXVpcmUoInBhbmlja2VkIGF0ICIgbm90IGluIGNvbnRlbnQsIGYie3BoYXNlfTogcGFuaWMiKQogICAgcmV0dXJuIHsicGhhc2UiOiBwaGFzZSwgInN0YXR1cyI6IHN0YXR1cywgInRlc3RzIjogZGljdChyb3dzKSwgImV4YWN0X3JlZCI6IHJlZH0KCmRlZiBzZWxmX3Rlc3QoKToKICAgIHJlZyA9IENPTkZJR1sicmVncmVzc2lvbiJdCiAgICByZWQgPSBmJycndGVzdCB7cmVnfSAuLi4gRkFJTEVECnRocmVhZCAne3JlZ30nIHBhbmlja2VkIGF0IHRlc3RzL3BhZ2VzLnJzOjQxNToxOgphc3NlcnRpb24gYGxlZnQgPT0gcmlnaHRgIGZhaWxlZDogZm9jdXNlZCBpZnJhbWUgY29weQogIGxlZnQ6IFtTdHJpbmcoImNvcHktc2VudGluZWwiKV0KIHJpZ2h0OiBbU3RyaW5nKCJuZXN0ZWQiKSwgU3RyaW5nKCJjb3B5LXNlbnRpbmVsIildCnRlc3QgcmVzdWx0OiBGQUlMRUQuIDAgcGFzc2VkOyAxIGZhaWxlZDsgMCBpZ25vcmVkOyAwIG1lYXN1cmVkOyAxNCBmaWx0ZXJlZCBvdXQ7IGZpbmlzaGVkIGluIDAuMXMKJycnCiAgICBncmVlbiA9ICJcbiIuam9pbihmInRlc3Qge259IC4uLiBvayIgZm9yIG4gaW4gQ09ORklHWyJzdG9jayJdK0NPTkZJR1siYWRkIl0pICsgIlxudGVzdCByZXN1bHQ6IG9rLiAxNSBwYXNzZWQ7IDAgZmFpbGVkOyAwIGlnbm9yZWQ7IDAgbWVhc3VyZWQ7IDAgZmlsdGVyZWQgb3V0OyBmaW5pc2hlZCBpbiAxLjBzXG4iCiAgICBxdWFsaWZ5KCJyZWQiLCByZWQsIDEwMSkKICAgIHF1YWxpZnkoImdyZWVuIiwgZ3JlZW4sIDApCiAgICBjYXNlcyA9IFsKICAgICAgKCJyZWQiLCByZWQucmVwbGFjZSgiZm9jdXNlZCBpZnJhbWUgY29weSIsICJvdGhlciBhc3NlcnRpb24iKSwgMTAxKSwKICAgICAgKCJyZWQiLCByZWQucmVwbGFjZSgnbGVmdDogW1N0cmluZygiY29weS1zZW50aW5lbCIpXScsICdsZWZ0OiBbXScpLCAxMDEpLAogICAgICAoInJlZCIsIHJlZC5yZXBsYWNlKCdTdHJpbmcoIm5lc3RlZCIpJywgJ1N0cmluZygid3JvbmciKScpLCAxMDEpLAogICAgICAoInJlZCIsIHJlZC5yZXBsYWNlKHJlZywgIndyb25nX3Rlc3QiKSwgMTAxKSwKICAgICAgKCJyZWQiLCByZWQsIDEyNCksCiAgICAgICgicmVkIiwgcmVkICsgIlxudGhyZWFkICdleHRyYScgcGFuaWNrZWQgYXQgeCIsIDEwMSksCiAgICAgICgiZ3JlZW4iLCBncmVlbi5yZXBsYWNlKGYidGVzdCB7cmVnfSAuLi4gb2tcbiIsICIiKSwgMCksCiAgICAgICgiZ3JlZW4iLCBncmVlbi5yZXBsYWNlKGYidGVzdCB7cmVnfSAuLi4gb2siLCBmInRlc3Qge3JlZ30gLi4uIGlnbm9yZWQiKSwgMCksCiAgICAgICgiZ3JlZW4iLCBncmVlbiArIGYidGVzdCB7cmVnfSAuLi4gb2tcbiIsIDApLAogICAgICAoImdyZWVuIiwgZ3JlZW4ucmVwbGFjZSgiMTUgcGFzc2VkIiwgIjE0IHBhc3NlZCIpLCAwKSwKICAgICAgKCJncmVlbiIsIGdyZWVuLCAxKSwKICAgIF0KICAgIGZvciBwLCBsb2csIHJjIGluIGNhc2VzOgogICAgICAgIHRyeToKICAgICAgICAgICAgcXVhbGlmeShwLCBsb2csIHJjKQogICAgICAgIGV4Y2VwdCBWYWx1ZUVycm9yOgogICAgICAgICAgICBjb250aW51ZQogICAgICAgIHJhaXNlIEFzc2VydGlvbkVycm9yKCJiYWQgcmVzdWx0IGFjY2VwdGVkIikKICAgIHByaW50KCJnYXRlIHNlbGYtdGVzdDogZXhhY3QgcmVkIGFuZCBncmVlbiBhY2NlcHRlZCwgMTEgaW5jb3JyZWN0IGNvbnRyb2xzIHJlamVjdGVkIikKCmlmIF9fbmFtZV9fID09ICJfX21haW5fXyI6CiAgICBpZiBzeXMuYXJndlsxXSA9PSAic2VsZi10ZXN0IjoKICAgICAgICBzZWxmX3Rlc3QoKQogICAgZWxpZiBzeXMuYXJndlsxXSA9PSAidHJlZSI6CiAgICAgICAgY2hlY2tfdHJlZShzeXMuYXJndlsyXSkKICAgIGVsaWYgc3lzLmFyZ3ZbMV0gPT0gInJlc3VsdCI6CiAgICAgICAgcGhhc2UsIGxvZ2ZpbGUsIHJjLCBvdXRmaWxlID0gc3lzLmFyZ3ZbMjpdCiAgICAgICAgb3V0ID0gcXVhbGlmeShwaGFzZSwgUGF0aChsb2dmaWxlKS5yZWFkX3RleHQoZXJyb3JzPSJzdHJpY3QiKSwgaW50KHJjKSkKICAgICAgICBQYXRoKG91dGZpbGUpLndyaXRlX3RleHQoanNvbi5kdW1wcyhvdXQsIGluZGVudD0yLCBzb3J0X2tleXM9VHJ1ZSkgKyAiXG4iKQogICAgICAgIHByaW50KGpzb24uZHVtcHMob3V0LCBzb3J0X2tleXM9VHJ1ZSkpCiAgICBlbHNlOgogICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoInVua25vd24gY29tbWFuZCIpCg=='),
+          }
+          for filename, (expected, encoded) in payload.items():
+              raw = base64.b64decode(encoded, validate=True)
+              if hashlib.sha256(raw).hexdigest() != expected:
+                  raise SystemExit("payload digest mismatch: " + filename)
+              path = root / filename
+              path.write_bytes(raw)
+              if path.read_bytes() != raw:
+                  raise SystemExit("payload roundtrip mismatch: " + filename)
+              print(filename, expected)
+          PY
+          python3 "$QA/verify-native.py" self-test | tee "$QA/gate-controls.log"
+      - name: Checkout pinned public Loom source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: TelegramMessenger/Loom
+          ref: '${{ env.PIN }}'
+          path: upstream
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Real Linux sandbox, WebKit and compiler preflight
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          python3 "$QA/verify-native.py" tree stock
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgl1-mesa-dri xvfb xauth dbus-x11 bubblewrap xdg-dbus-proxy pkg-config
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          {
+            uname -a
+            cat /etc/os-release
+            id
+            echo "ImageOS=${ImageOS:-unknown} ImageVersion=${ImageVersion:-unknown}"
+            rustc +"$RUST_VERSION" --version --verbose
+            cargo +"$RUST_VERSION" --version
+            pkg-config --modversion webkit2gtk-4.1 gtk+-3.0
+            dpkg-query -W libwebkit2gtk-4.1-dev libgtk-3-dev libgl1-mesa-dri xvfb xauth dbus-x11 bubblewrap xdg-dbus-proxy pkg-config
+            test "$(rustc +"$RUST_VERSION" --version | awk '{print $2}')" = "$RUST_VERSION" || exit 1
+            test "$(id -u)" -ne 0 || exit 1
+            test -z "${WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS+x}" || exit 1
+            pkg-config --atleast-version=2.40 webkit2gtk-4.1 || exit 1
+            bwrap --ro-bind / / --unshare-pid --proc /proc true || { echo "Native sandbox unavailable; no sandbox policy change attempted"; exit 1; }
+            xdg-dbus-proxy --version || exit 1
+          } 2>&1 | tee "$QA/preflight.log"
+          git rev-parse HEAD | tee "$QA/source-pin.txt"
+      - name: Native stock Release suite, exact 12
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          python3 "$QA/verify-native.py" tree stock
+          set +e
+          timeout --signal=TERM --kill-after=30s 1500s xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- cargo +"$RUST_VERSION" test --release --locked --manifest-path Devkit/webkit/Cargo.toml --test pages --color never -- --test-threads=1 > "$QA/stock.log" 2>&1
+          rc=$?
+          set -e
+          cat "$QA/stock.log"
+          printf '%s\n' "$rc" > "$QA/stock.exit"
+          python3 "$QA/verify-native.py" result stock "$QA/stock.log" "$rc" "$QA/stock.json"
+          python3 "$QA/verify-native.py" tree stock
+      - name: Native baseline exact red (only tests applied)
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          git apply --check --include=Devkit/webkit/tests/pages.rs "$QA/focused-frame-selection.patch"
+          git apply --include=Devkit/webkit/tests/pages.rs "$QA/focused-frame-selection.patch"
+          python3 "$QA/verify-native.py" tree red
+          set +e
+          timeout --signal=TERM --kill-after=30s 600s xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- cargo +"$RUST_VERSION" test --release --locked --manifest-path Devkit/webkit/Cargo.toml --test pages --color never copies_selection_inside_a_same_origin_frame -- --exact --test-threads=1 > "$QA/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$QA/red.log"
+          printf '%s\n' "$rc" > "$QA/red.exit"
+          python3 "$QA/verify-native.py" result red "$QA/red.log" "$rc" "$QA/red.json"
+          python3 "$QA/verify-native.py" tree red
+      - name: Native candidate Release suite, exact 15
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          git apply --check --include=Devkit/webkit/src/scripts.rs "$QA/focused-frame-selection.patch"
+          git apply --include=Devkit/webkit/src/scripts.rs "$QA/focused-frame-selection.patch"
+          python3 "$QA/verify-native.py" tree green
+          git diff --check
+          git diff --stat HEAD | tee "$QA/diff-stat.txt"
+          git diff HEAD | tee "$QA/applied.diff"
+          set +e
+          timeout --signal=TERM --kill-after=30s 600s xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- cargo +"$RUST_VERSION" test --release --locked --manifest-path Devkit/webkit/Cargo.toml --test pages --color never -- --test-threads=1 > "$QA/green.log" 2>&1
+          rc=$?
+          set -e
+          cat "$QA/green.log"
+          printf '%s\n' "$rc" > "$QA/green.exit"
+          python3 "$QA/verify-native.py" result green "$QA/green.log" "$rc" "$QA/green.json"
+          python3 "$QA/verify-native.py" tree green
+          sha256sum Devkit/webkit/target/release/loom-webkit | tee "$QA/native-helper.sha256"
+      - name: Native receipts and raw evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: webkit-focused-frame-copy-native
+          path: ${{ env.QA }}
+          if-no-files-found: error
+          retention-days: 7
