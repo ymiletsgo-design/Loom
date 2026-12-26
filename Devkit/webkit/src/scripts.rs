@@ -1,9 +1,12 @@
 use serde_json::{Value, json};
 
 pub const WORLD: &str = "loom";
-pub const SELECTED: &str = "(() => { const field = document.activeElement; if (field && typeof field.value === 'string' && 'selectionStart' in field) \
+pub const SELECTED: &str = "(() => { let doc = document, field = doc.activeElement; \
+    while (field && (field.tagName === 'IFRAME' || field.tagName === 'FRAME')) { \
+        const nested = field.contentDocument; if (!nested) return ''; doc = nested; field = doc.activeElement; } \
+    if (field && typeof field.value === 'string' && 'selectionStart' in field) \
     return field.type === 'password' || field.selectionStart === null ? '' : field.value.slice(field.selectionStart, field.selectionEnd); \
-    return getSelection().toString(); })()";
+    return doc.getSelection()?.toString() ?? ''; })()";
 pub const CARET: &str = "loom-caret";
 const EVENT: &str = "loom-message";
 
