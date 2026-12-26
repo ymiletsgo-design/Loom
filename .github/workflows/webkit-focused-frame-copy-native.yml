@@ -17,12 +17,13 @@ jobs:
       RUST_VERSION: '1.96.1'
       CARGO_TERM_COLOR: never
       RUST_BACKTRACE: '0'
-      QA: ${{ runner.temp }}/webkit-frame-copy-qa
     steps:
       - name: Materialize exact isolated patch and verifier
         shell: bash
         run: |
           set -euo pipefail
+          export QA="$RUNNER_TEMP/webkit-frame-copy-qa"
+          printf 'QA=%s\n' "$QA" >> "$GITHUB_ENV"
           mkdir -p "$QA"
           python3 - <<'PY'
           import base64, hashlib, os
@@ -132,6 +133,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: webkit-focused-frame-copy-native
-          path: ${{ env.QA }}
+          path: ${{ runner.temp }}/webkit-frame-copy-qa
           if-no-files-found: error
           retention-days: 7
