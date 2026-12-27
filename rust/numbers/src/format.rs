@@ -11,7 +11,13 @@ pub fn description(d: f64) -> String {
     let scientific = format!("{:e}", d.abs());
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
-    let mut digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let mut digits = String::with_capacity(mantissa.len());
+    if let Some((whole, fraction)) = mantissa.split_once('.') {
+        digits.push_str(whole);
+        digits.push_str(fraction);
+    } else {
+        digits.push_str(mantissa);
+    }
     let corrected = round_even_halfway(d, exponent, &mut digits);
     let mut out = String::with_capacity(digits.len() + 8);
     if d.is_sign_negative() {
