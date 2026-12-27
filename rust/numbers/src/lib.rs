@@ -273,3 +273,6 @@ fn integer_power(base: i64, exponent: i64) -> Option<i64> {
         _ => None,
     }
 }
+
+mod format;
+pub use format::description;

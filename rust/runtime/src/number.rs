@@ -1,5 +1,3 @@
-const EXACT_INTEGERS: f64 = 9_007_199_254_740_992.0;
-
 pub fn double_text(d: f64) -> String {
     if d.round() == d && d.abs() < 1e15 {
         return (d as i64).to_string();
@@ -7,50 +5,7 @@ pub fn double_text(d: f64) -> String {
     description(d)
 }
 
-pub(crate) fn description(d: f64) -> String {
-    if d.is_nan() {
-        return "nan".into();
-    }
-    if d.is_infinite() {
-        return if d > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    let scientific = format!("{:e}", d.abs());
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let mut out = String::with_capacity(digits.len() + 8);
-    if d.is_sign_negative() {
-        out.push('-');
-    }
-    if d == 0.0 || (exponent >= -4 && d.abs() <= EXACT_INTEGERS) {
-        if exponent >= 0 {
-            let whole = exponent as usize + 1;
-            if digits.len() > whole {
-                out.push_str(&digits[..whole]);
-                out.push('.');
-                out.push_str(&digits[whole..]);
-            } else {
-                out.push_str(&digits);
-                out.extend(std::iter::repeat_n('0', whole - digits.len()));
-                out.push_str(".0");
-            }
-        } else {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', (-exponent - 1) as usize));
-            out.push_str(&digits);
-        }
-    } else {
-        out.push_str(mantissa);
-        out.push('e');
-        out.push(if exponent < 0 { '-' } else { '+' });
-        let magnitude = exponent.unsigned_abs();
-        if magnitude < 10 {
-            out.push('0');
-        }
-        out.push_str(&magnitude.to_string());
-    }
-    out
-}
+pub(crate) use loom_numbers::description;
 
 pub fn parse_double(text: &str) -> Option<f64> {
     crate::builtins::numeric::parse_double(text)
