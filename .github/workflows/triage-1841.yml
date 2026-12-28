@@ -1,0 +1,245 @@
+name: Rust independent replay triage 1841
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/triage-1841.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  press-order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          persist-credentials: false
+      - name: Materialize strict regression from existing Swift fixtures
+        run: |
+          test "$(git rev-parse HEAD)" = 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          test "$(git hash-object rust/bridge/src/page/interaction.rs)" = bc465909030c15d78e5a79e3f68710f066b6f5aa
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("rust/bridge/src/page/interaction.rs")
+          old=p.read_text()
+          anchor="    #[test]\n    fn hosted_switch_inputs_match_the_swift_recordings()"
+          assert old.count(anchor)==1
+          new=r'''
+              #[test]
+              fn qa_second_click_release_order_matches_swift_recording() {
+                  use Input::{Bool, Double, Int, List, Null};
+
+                  let presses = include_str!("../../../runtime/tests/fixtures/presses.txt");
+                  let press_recording = include_str!("../../../runtime/tests/fixtures/presses-swift.txt");
+                  let fields = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
+                  let field_recording = include_str!("../../../runtime/tests/fixtures/press-fields-swift.txt");
+                  let mut failures = Vec::new();
+                  for (document, recording, case, a, b) in [
+                      (presses, press_recording, "a row with a button in it: two clicks on the button", 150., 140.),
+                      (presses, press_recording, "a row with a button in it: two clicks on the row", 30., 140.),
+                      (fields, field_recording, "a disabled text field in a row: two clicks", 20., 150.),
+                  ] {
+                      let fixture = recording.strip_prefix("# ").unwrap().split("\n# ")
+                          .find(|group| group.lines().next()==Some(case)).unwrap();
+                      let expected = fixture.lines().find(|line| line.starts_with("again ")).unwrap()
+                          .split_once(" | ").unwrap().1.split_once(" | ").unwrap().0.to_owned();
+                      let id = crate::page::host::tests::hosted(document.trim(), 0);
+                      let surface = [Int(300), Int(300), Int(0), Int(1), Int(1), Int(0), Null, Int(1)];
+                      let (x,y) = (Double(a),Double(b));
+                      let send = |events: &[Input<'_>]| {
+                          let packet = [List(&surface), List(&[]), List(&[x,y,Int(0)]), List(events)];
+                          let reply=dispatch(id,Some(&[b"LPI1",&written(&packet)[..]].concat()));
+                          assert_eq!(reply.state,crate::DONE,"{case}");
+                          assert!(crate::free(reply.id));
+                      };
+                      let log = || crate::with_page_snapshot(id, |s| {
+                          s.session.values().text(s.session.state()[0]).unwrap().to_owned()
+                      }).unwrap();
+                      send(&[List(&[Int(2),x,y,Null,Bool(false)]),List(&[Int(20),x,y,Bool(true)])]);
+                      send(&[List(&[Int(0),x,y,Int(1)])]);
+                      send(&[List(&[Int(1),x,y,Null,Bool(false)])]);
+                      let pre=log();
+                      assert!(pre.contains("press(true")&&pre.contains("press(false"),"{case}: {pre}");
+                      send(&[List(&[Int(0),x,y,Int(2)])]);
+                      send(&[List(&[Int(6),x,y,Double(3.)])]);
+                      send(&[List(&[Int(8),x,y,Int(2)]),List(&[Int(1),x,y,Null,Bool(false)])]);
+                      let after=log();
+                      let actual=after.strip_prefix(&pre).unwrap();
+                      println!("{case}: expected {expected:?}; actual {actual:?}");
+                      assert!(crate::free(id));
+                      if actual != expected { failures.push((case, actual.to_owned(), expected)); }
+                  }
+                  assert!(failures.is_empty(), "{failures:?}");
+              }
+
+          '''
+          p.write_text(old.replace(anchor,new+anchor))
+          PY
+          git diff --check
+          git diff -- rust/bridge/src/page/interaction.rs
+      - name: Run existing and new bridge tests
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          cargo test --locked --manifest-path rust/Cargo.toml -p loom-bridge --lib qa_second_click_release_order_matches_swift_recording -- --nocapture 2>&1 | tee evidence/press-order.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: press-order-evidence
+          path: evidence
+  native-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - run: |
+          test "$(git rev-parse HEAD)" = 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/GradientSpaceStageTests.swift)" = ac3f0aa0e9610d0bd493a91094267d7ca98afdf8
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/NaturalTextAlignmentTests.swift)" = 7fa8d94fb4de6c705a8dcaba467d5d3c0449bd3e
+          bash Scripts/build-rust.sh
+      - working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: Witness only - retain every original native assertion
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path("Devkit/desktop/Tests/LoomDesktopTests")
+          for path,anchor,marker in [
+              ("GradientSpaceStageTests.swift",'        return try pictureData(stage.screen, ["--scale", "1"])','        print("QA_GRADIENT_RUST_PAGE", stage.screen.drawsRustPage)\n'),
+              ("NaturalTextAlignmentTests.swift",'        shown.link = try XCTUnwrap(screen.accessNodes().first { $0.role == .link }).frame','        print("QA_NATURAL_RUST_PAGE", screen.drawsRustPage)\n')]:
+              p=root/path; text=p.read_text(); assert text.count(anchor)==1
+              p.write_text(text.replace(anchor,marker+anchor))
+          PY
+          git diff --check
+          git diff
+      - name: Original Swift and default Rust native classes, same environment
+        working-directory: Devkit/desktop
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -o pipefail
+          export LOOM_RUST_LIBRARY="$PWD/../../rust/target/release"
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          mkdir -p evidence
+          rc=0
+          TG_RUST_UI_PAGES=0 xvfb-run -a swift test --filter 'GradientSpaceStageTests|NaturalTextAlignmentTests' 2>&1 | tee evidence/swift.log || rc=1
+          TG_RUST_UI_PAGES=1 xvfb-run -a swift test --filter 'GradientSpaceStageTests|NaturalTextAlignmentTests' 2>&1 | tee evidence/rust.log || rc=1
+          grep -E 'QA_.*_RUST_PAGE|Test Case|Executed' evidence/{swift,rust}.log || true
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-controls-evidence
+          path: Devkit/desktop/evidence
+  wallet-flip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      LANG: C.UTF-8
+      TZ: UTC
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          persist-credentials: false
+          path: loom
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: 609ee8a78e36afda0d27dda0597ef51f894b56b4
+          persist-credentials: false
+          path: telegram
+      - uses: ./loom/.github/actions/setup-ffmpeg
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Same-revision native recorder pair
+        working-directory: loom
+        run: |
+          test "$(git rev-parse HEAD)" = 8dafae1a4e1f8e8eec150b5cfd783e95e3336ebd
+          test "$(git -C ../telegram rev-parse HEAD)" = 609ee8a78e36afda0d27dda0597ef51f894b56b4
+          test "$(git -C ../telegram hash-object packages/WalletUI/Sources/WalletUI/Loom/wallet.receive.loom)" = 9c29c9c8e890b99c81f55a0af668d27610106295
+          test "$(git -C ../telegram hash-object packages/WalletUI/Sources/WalletUI/Loom/wallet.receive.test.loom)" = 4a9856da7bf3dbf6150aa6bb815d24e14ae00917
+          test "$(git -C ../telegram hash-object packages/WalletUI/Sources/WalletUI/Loom/wallet.receive.mock.json)" = 54182c1ffe054d71ad47739b8ed666f3e5ad2530
+          bash Scripts/build-rust.sh
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/native-target"
+          cargo rustc --release --locked --manifest-path Devkit/gpui/Cargo.toml --lib --crate-type cdylib --features capture,runtime-render
+          python3 -B rust/runtime-proof/native/build.py "$RUNNER_TEMP/native-proof"
+          test -s "$CARGO_TARGET_DIR/release/loom-proof-pixels"
+          export LOOM_RUST_LIBRARY="$PWD/rust/target/release"
+          export LOOM_PHYSICS_LIBRARY="$LOOM_RUST_LIBRARY"
+          export LOOM_HOST_LIBRARY="$CARGO_TARGET_DIR/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          export LOOM_PORTABLE=1 LOOM_RUNTIME_PROOF=1 LOOM_PIXEL_PROOF=1
+          export CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/clang"
+          swift build -j 4 -c release --scratch-path "$RUNNER_TEMP/swift-proof" --product loom-runtime-record -Xlinker "-L$LOOM_HOST_LIBRARY" -Xlinker -lloom_gpui
+      - name: Original wallet receive scripts, fractional native pixel pairs
+        working-directory: loom
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          export LOOM_HOST_LIBRARY="$RUNNER_TEMP/native-target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          export LOOM_PROOF_LOCALE_HOST="$RUNNER_TEMP/swift-proof/release/loom-runtime-record"
+          export LOOM_NATIVE_RECORDER="$RUNNER_TEMP/native-target/release/loom-proof-pixels"
+          xvfb-run -a -s '-screen 0 1600x1200x24 -dpi 96' python3 -B - <<'PY' | tee evidence/summary.log
+          import os,sys,json,subprocess
+          from pathlib import Path
+          sys.path.insert(0,str(Path("rust/runtime-proof").resolve()))
+          import corpus, replay, pixels
+          root=Path("evidence").resolve()
+          swift=Path(os.environ["LOOM_PROOF_LOCALE_HOST"])
+          rust=Path(os.environ["LOOM_NATIVE_RECORDER"])
+          pages=corpus.telegram(Path("../telegram").resolve(),root/"telegram")
+          matches=[p for p in pages if p.name=="wallet.receive.loom"]
+          assert len(matches)==1, matches
+          page=matches[0]
+          bundle=root/"bundles"/"wallet-receive"
+          bundle.parent.mkdir()
+          profile=root/"telegram/profile"
+          env=dict(os.environ,LOOM_PROOF_PROFILE=str(profile),TZ="UTC",LC_ALL="C")
+          corpus.prepare_fixture(swift,page,bundle,env,root)
+          row=dict(page=str(page),bundle=str(bundle),recorded=True)
+          directory=root/"projection"/bundle.name
+          directory.mkdir(parents=True)
+          with (root/"projection/strings").open("wb") as stream:
+              subprocess.run([swift,"strings",profile/"Localizable.strings"],stdout=stream,check=True)
+          replay.prepare(swift,row,directory,profile)
+          result=pixels.page(row,swift,rust,900,root,scales=(1.25,1.5),count_pixels=True)
+          (root/"result.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          assert result.get("status") in ("equal","different"), result
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wallet-flip-evidence
+          path: |
+            loom/evidence/result.json
+            loom/evidence/summary.log
+            loom/evidence/bundles/wallet-receive/steps
+            loom/evidence/bundles/wallet-receive/script.json
+
