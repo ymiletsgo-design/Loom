@@ -1,0 +1,117 @@
+name: Fractional random controls pixel proof
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/fractional-pixel-proof.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      LANG: C.UTF-8
+      TZ: UTC
+      LIBGL_ALWAYS_SOFTWARE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: e076e528cd3f1903b832fd4e05e6bd9dd7266403
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build both complete reference and Rust renderers at the exact same revision
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          git rev-parse HEAD | tee evidence/revision.txt
+          test "$(git rev-parse HEAD)" = e076e528cd3f1903b832fd4e05e6bd9dd7266403
+          bash Scripts/build-rust.sh
+          cargo build --release --locked --manifest-path rust/Cargo.toml -p loom-runtime-proof --bin loom-runtime-random
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/native-target"
+          cargo rustc --release --locked --manifest-path Devkit/gpui/Cargo.toml --lib --crate-type cdylib --features capture,runtime-render
+          python3 -B rust/runtime-proof/native/build.py "$RUNNER_TEMP/native-proof"
+          test -s "$CARGO_TARGET_DIR/release/loom-proof-pixels"
+          export LOOM_RUST_LIBRARY="$PWD/rust/target/release"
+          export LOOM_PHYSICS_LIBRARY="$LOOM_RUST_LIBRARY"
+          export LOOM_HOST_LIBRARY="$CARGO_TARGET_DIR/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          export LOOM_PORTABLE=1 LOOM_RUNTIME_PROOF=1 LOOM_PIXEL_PROOF=1
+          export CLANG_MODULE_CACHE_PATH="$RUNNER_TEMP/clang"
+          swift build -j 4 -c release --scratch-path "$RUNNER_TEMP/swift-proof" --product loom-runtime-record -Xlinker "-L$LOOM_HOST_LIBRARY" -Xlinker -lloom_gpui
+          test -s "$RUNNER_TEMP/swift-proof/release/loom-runtime-record"
+      - name: Full exact original event replays at four fractional scales
+        run: |
+          set -o pipefail
+          export LOOM_HOST_LIBRARY="$RUNNER_TEMP/native-target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          export LOOM_PROOF_LOCALE_HOST="$RUNNER_TEMP/swift-proof/release/loom-runtime-record"
+          export LOOM_RANDOM_GENERATOR="$PWD/rust/target/release/loom-runtime-random"
+          export LOOM_NATIVE_RECORDER="$RUNNER_TEMP/native-target/release/loom-proof-pixels"
+          xvfb-run -a -s '-screen 0 1600x1200x24 -dpi 96' python3 -B - <<'PY' | tee evidence/fractional-run.log
+          import sys,os,json,tempfile,pathlib,subprocess,concurrent.futures,traceback
+          from unittest.mock import patch
+          sys.path.insert(0,str(pathlib.Path("rust/runtime-proof").resolve()))
+          import check_random_pixels as original
+          evidence=pathlib.Path("evidence").resolve()
+          generator=pathlib.Path(os.environ["LOOM_RANDOM_GENERATOR"])
+          swift=pathlib.Path(os.environ["LOOM_PROOF_LOCALE_HOST"])
+          native=pathlib.Path(os.environ["LOOM_NATIVE_RECORDER"])
+          scales=(1.25,1.5,1.75,2.5)
+          seeds=[*range(301,517),*range(541,601)]
+          assert len(seeds)==276 and len(set(seeds))==276
+          def test_fractional_fault():
+              text='''state changed = false
+          ZStack {
+              Rect().fill("#111111").frame(width: 32, height: 24)
+              Rect().fill(changed ? "#cc3300" : "#00cc99").frame(width: 8, height: 8)
+          }'''
+              scenario=dict(width=32,height=24,actions=[
+                  {"set":{"changed":False}},{"advance":200},{"set":{"changed":False}}])
+              found=original.replay(swift,native,text,scenario,fault=True,scales=scales)
+              expected=[(step,scale,int(64*scale*scale)) for step in (1,2) for scale in scales]
+              observed=[(d["step"],d["scale"],d["pixels"]) for d in found]
+              assert observed==expected,(observed,expected)
+          def compare(seed):
+              src,case,libraries=original.sample(generator,seed)
+              result={"seed":seed,"theme":case["theme"],"direction":case["direction"],"scales":scales,"actions":len(case["actions"])}
+              try:
+                  found=original.replay(swift,native,src,case,libraries,scales=scales)
+                  result["status"]="different" if found else "equal"
+                  result["differences"]=found
+                  if found:
+                      result["page"],result["scenario"]=src,case
+              except (ValueError,subprocess.SubprocessError) as e:
+                  result["status"]="unavailable"; result["error"]=str(e)
+              return result
+          with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,LOOM_PROOF_PICTURE_CATALOG=folder,LOOM_PROOF_ACTIVE="1"):
+              original.pictures(pathlib.Path(folder))
+              original.check_fault(swift,native)
+              test_fractional_fault()
+              print("FRACTIONAL_NEGATIVE_CONTROL_OK",flush=True)
+              results=[]
+              with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool, (evidence/"fractional-results.jsonl").open("w") as log:
+                  for result in pool.map(compare,seeds):
+                      results.append(result)
+                      log.write(json.dumps(result,ensure_ascii=False)+"\n")
+                      log.flush()
+                      print(json.dumps({k:v for k,v in result.items() if k not in ("page","scenario","differences")}),flush=True)
+              counts={status:sum(r["status"]==status for r in results) for status in ("equal","different","unavailable")}
+              print(json.dumps({"pages":len(results),"scales":scales,**counts}),flush=True)
+              (evidence/"summary.json").write_text(json.dumps(counts,indent=2))
+              if counts["different"] or counts["unavailable"]: raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fractional-random-controls-real-replay
+          path: evidence
