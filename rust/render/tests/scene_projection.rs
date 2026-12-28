@@ -13,7 +13,7 @@ use loom_runtime::display::{Command, Effect, Scene, Shell, Step};
 struct Resources;
 impl Bindings for Resources {}
 
-fn draw(matrix: Option<Matrix>, scale: f64) -> Vec<u8> {
+fn draw(matrix: Option<Matrix>, scale: f32) -> Vec<u8> {
     let viewport = Frame { x: 0., y: 0., width: 64., height: 56. };
     let frame = Frame { x: 16., y: 16., width: 32., height: 24. };
     let fill = Step::Fill {
