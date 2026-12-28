@@ -1,0 +1,77 @@
+name: Current Rust hosted Scene3D and TokenField stock QA
+on:
+  push:
+    branches: [qa-hosted-scene3d-4622]
+    paths:
+      - '.github/workflows/hosted-current-qa.yml'
+      - 'Devkit/desktop/Tests/LoomDesktopTests/RustHostedSimpleSceneTests.swift'
+      - 'Sources/**'
+      - 'rust/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 56f01125fc0847734f0dc44994cd87a0d96d7279
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build required standalone bridge for SwiftPM tools
+        run: |
+          bash Scripts/build-rust.sh
+          test -s rust/target/release/libloom_bridge.a
+          nm --defined-only rust/target/release/libloom_bridge.a 2>/dev/null | grep " loom_clock_timeline_free$"
+      - name: Build native capture library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: Native focused harness without changing the existing suite
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          folder = Path("Devkit/desktop/Tests/LoomDesktopTests")
+          (folder/"RustHostedSimpleSceneTests.swift").write_text('#if os(Linux) || os(Windows)\n@testable import LoomDesktop\n@testable import LoomRenderer\nimport LoomCompiler\nimport LoomCore\nimport XCTest\n\nfinal class RustHostedSimpleSceneTests: XCTestCase {\n    private func screen(_ source: String, size: CGSize) throws -> Screen {\n        let libraries = LoomLibraries.standard\n        return try Screen(document: LoomCompiler.compile(source, libraries: libraries), title: "",\n                          size: size, state: [:], libraries: libraries)\n    }\n\n    private func source(_ content: String) -> String {\n        """\n        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), background: "#ffffff", shadows: false, paused: true) {\n            \\(content)\n        }.frame(width: 120, height: 100)\n        """\n    }\n\n    func testStaticMeshUsesRustHostAndMatchesSwiftAtBothWindowSizes() throws {\n        let previous = RustHostedPage.isOn\n        defer { RustHostedPage.isOn = previous }\n        for size in [CGSize(width: 180, height: 130), CGSize(width: 260, height: 200)] {\n            RustHostedPage.isOn = false\n            let swift = try screen(source("Mesh(.box).size(2)"), size: size)\n            let swiftPixels = try pictureData(swift, steps: [.wait(1)])\n            let empty = try screen(source(""), size: size)\n            let emptyPixels = try pictureData(empty, steps: [.wait(1)])\n            XCTAssertFalse(swift.drawsRustPage)\n            XCTAssertFalse(swiftPixels.isEmpty)\n            XCTAssertNotEqual(swiftPixels, emptyPixels, "the native reference must actually draw the mesh")\n\n            RustHostedPage.isOn = true\n            let rust = try screen(source("Mesh(.box).size(2)"), size: size)\n            let rustPixels = try pictureData(rust, steps: [.wait(1)])\n            XCTAssertTrue(rust.drawsRustPage, "a supported 3D scene must use the Rust page rather than fall back")\n            XCTAssertEqual(rustPixels, swiftPixels)\n        }\n    }\n\n    func testPhysicsSceneKeepsTheFallback() throws {\n        let previous = RustHostedPage.isOn\n        defer { RustHostedPage.isOn = previous }\n        RustHostedPage.isOn = true\n        let live = try screen(source("Mesh(.box).size(2).body3d(.static)"), size: CGSize(width: 180, height: 130))\n        _ = try pictureData(live, steps: [.wait(1)])\n        XCTAssertFalse(live.drawsRustPage, "physics cannot be silently stripped from a hosted scene")\n    }\n}\n#endif\n')
+          (folder/"RustHostedTokenFieldTests.swift").write_text('#if os(Linux) || os(Windows)\n@testable import LoomDesktop\n@testable import LoomRenderer\nimport LoomCompiler\nimport LoomCore\nimport XCTest\n\nfinal class RustHostedTokenFieldTests: XCTestCase {\n    func testRecipientWindowClicksKeysAndRemoveExactlyOnce() throws {\n        let priorPage = RustHostedPage.isOn, priorKeys = Screen.rustKeys\n        defer { RustHostedPage.isOn = priorPage; Screen.rustKeys = priorKeys }\n        Screen.rustKeys = true\n        let size = CGSize(width: 300, height: 200)\n        let source = """\n        state people = [["id": 1, "title": "P1"], ["id": 2, "title": "P2"], ["id": 3, "title": "P3"]]\n        state query = "abc"\n        state removals = 0\n        VStack(spacing: 0, alignment: .leading) {\n            TokenField("Find", text: $query, tokens: people).id("t")\n                .onRemove { removals += 1; people = filter(people, p => p.id != id) }\n            Spacer()\n        }\n        """\n        var initialReference: Data?, finalReference: Data?\n        for rust in [false, true] {\n            RustHostedPage.isOn = rust\n            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])\n            let initial = try pictureData(screen, steps: [.wait(1)])\n            if rust { XCTAssertEqual(initial, initialReference) } else { initialReference = initial }\n            XCTAssertEqual(screen.drawsRustPage, rust, "must test the hosted engine, not silently fall back")\n            func tokens() -> [Access.Node] {\n                screen.accessNodes().filter { $0.role == .button && $0.label.hasPrefix("P") }\n            }\n            func selected() -> [String] {\n                tokens().filter { $0.selected == true }.map(\\.label)\n            }\n            func key(_ name: String) throws {\n                screen.key(name, modifiers: 0)\n                _ = try pictureData(screen, steps: [.wait(1)])\n                XCTAssertEqual(screen.drawsRustPage, rust)\n            }\n            func click(_ label: String, clear: Bool = false) throws {\n                let frame = try XCTUnwrap(tokens().first { $0.label == label }).frame\n                _ = try pictureData(screen, steps: [.click(Double(clear ? frame.maxX - 14.5 : frame.minX + 4), Double(frame.midY)), .wait(1)])\n                XCTAssertEqual(screen.drawsRustPage, rust)\n            }\n            XCTAssertEqual(tokens().map(\\.label), ["P1", "P2", "P3"])\n            try click("P2")\n            XCTAssertEqual(selected(), ["P2"])\n            try key("left")\n            XCTAssertEqual(selected(), ["P1"])\n            try key("right")\n            XCTAssertEqual(selected(), ["P2"])\n            try key("backspace")\n            XCTAssertEqual(screen.runtime.value(of: "removals"), .int(1))\n            XCTAssertEqual(tokens().map(\\.label), ["P1", "P3"])\n            XCTAssertEqual(selected(), ["P3"])\n            try click("P1", clear: true)\n            XCTAssertEqual(screen.runtime.value(of: "removals"), .int(2))\n            XCTAssertEqual(tokens().map(\\.label), ["P3"])\n            XCTAssertEqual(screen.runtime.value(of: "query"), .string("abc"))\n            let final = try pictureData(screen, steps: [.click(150, 150), .wait(1)])\n            XCTAssertEqual(screen.drawsRustPage, rust)\n            if rust { XCTAssertEqual(final, finalReference) } else { finalReference = final }\n        }\n    }\n}\n#endif\n')
+          helper = (folder/"TestSupport.swift").read_text()
+          start = helper.index("func pictureData(_ screen: Screen")
+          end = helper.index("\nfunc pictureData(_ source:", start)
+          imports = helper[:helper.index("\n\nfunc find")]
+          (folder/"QAWindowCapture.swift").write_text(imports+"\n\n"+helper[start:end]+"\n")
+          package = Path("Devkit/desktop/Package.swift")
+          old = package.read_text()
+          anchor = 'exclude: ["CheckScreens"], swiftSettings: capture + portable'
+          assert old.count(anchor) == 1
+          replacement = 'exclude: ["CheckScreens"], sources: ["RustHostedSimpleSceneTests.swift", "RustHostedTokenFieldTests.swift", "QAWindowCapture.swift"], swiftSettings: capture + portable'
+          package.write_text(old.replace(anchor, replacement))
+          PY
+          test "$(git rev-parse HEAD)" = "56f01125fc0847734f0dc44994cd87a0d96d7279"
+          git hash-object Devkit/desktop/Tests/LoomDesktopTests/RustHosted{SimpleScene,TokenField}Tests.swift
+          git diff --check
+          git diff -- Devkit/desktop/Package.swift
+      - name: Actual current stock native hosted regressions
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_EFFECTS: '0'
+        run: |
+          set -o pipefail
+          export LOOM_RUST_LIBRARY="$PWD/../../rust/target/release"
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          xvfb-run -a swift test --filter 'RustHostedSimpleSceneTests|RustHostedTokenFieldTests' 2>&1 | tee hosted-current-stock.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-current-stock-log
+          path: Devkit/desktop/hosted-current-stock.log
