@@ -1279,7 +1279,11 @@ fn rounded_clear_and_inset_shadows() {
     let mut inset = shadow(2., [0., 0.], 0., 0.);
     inset.inset = true;
     let list = DisplayList { commands: &[Command::Shadow(0)], shadows: &[inset], ..Default::default() };
-    assert_eq!(paint(surface(1.), list, &Display::default()).err(), Some(PaintError::Unsupported("inset shadow")));
+    let painted = paint(surface(1.), list, &Display::default()).unwrap();
+    let at = |x: usize, y: usize| painted.bgra().as_chunks::<4>().0[y * 8 + x][3];
+    assert_eq!(at(0, 0), 0);
+    assert!(at(2, 1) > 0);
+    assert_eq!(at(5, 2), 0);
 }
 
 fn drawn(style: loom_render::list::PathStyle, verbs: &[u8], points: &[f32], scale: f32) -> Result<loom_render::picture_layer::PictureLayer, loom_render::software::PaintError> {
