@@ -1,0 +1,96 @@
+name: Second-click press release candidate R2
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/press-order-r2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  press-order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 6066e9aab0679b456f86eb1aed0392de7f5a296e
+          persist-credentials: false
+      - name: Materialize strict regression from existing Swift fixtures
+        run: |
+          test "$(git rev-parse HEAD)" = 6066e9aab0679b456f86eb1aed0392de7f5a296e
+          test "$(git hash-object rust/bridge/src/page/interaction.rs)" = 8adcc2385186c277077789568d40fc2dbd0e0553
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("rust/bridge/src/page/interaction.rs")
+          old=p.read_text()
+          anchor="    #[test]\n    fn hosted_switch_inputs_match_the_swift_recordings()"
+          assert old.count(anchor)==1
+          new=r'''
+              #[test]
+              fn qa_second_click_release_order_matches_swift_recording() {
+                  use Input::{Bool, Double, Int, List, Null};
+
+                  let presses = include_str!("../../../runtime/tests/fixtures/presses.txt");
+                  let press_recording = include_str!("../../../runtime/tests/fixtures/presses-swift.txt");
+                  let fields = include_str!("../../../runtime/tests/fixtures/press-fields.txt");
+                  let field_recording = include_str!("../../../runtime/tests/fixtures/press-fields-swift.txt");
+                  let mut failures = Vec::new();
+                  for (document, recording, case, a, b) in [
+                      (presses, press_recording, "a row with a button in it: two clicks on the button", 150., 140.),
+                      (presses, press_recording, "a row with a button in it: two clicks on the row", 30., 140.),
+                      (fields, field_recording, "a disabled text field in a row: two clicks", 20., 150.),
+                  ] {
+                      let fixture = recording.strip_prefix("# ").unwrap().split("\n# ")
+                          .find(|group| group.lines().next()==Some(case)).unwrap();
+                      let expected = fixture.lines().find(|line| line.starts_with("again ")).unwrap()
+                          .split_once(" | ").unwrap().1.split_once(" | ").unwrap().0.to_owned();
+                      let id = crate::page::host::tests::hosted(document.trim(), 0);
+                      let surface = [Int(300), Int(300), Int(0), Int(1), Int(1), Int(0), Null, Int(1)];
+                      let (x,y) = (Double(a),Double(b));
+                      let send = |events: &[Input<'_>]| {
+                          let packet = [List(&surface), List(&[]), List(&[x,y,Int(0)]), List(events)];
+                          let reply=dispatch(id,Some(&[b"LPI1",&written(&packet)[..]].concat()));
+                          assert_eq!(reply.state,crate::DONE,"{case}");
+                          assert!(crate::free(reply.id));
+                      };
+                      let log = || crate::with_page_snapshot(id, |s| {
+                          s.session.values().text(s.session.state()[0]).unwrap().to_owned()
+                      }).unwrap();
+                      send(&[List(&[Int(2),x,y,Null,Bool(false)]),List(&[Int(20),x,y,Bool(true)])]);
+                      send(&[List(&[Int(0),x,y,Int(1)])]);
+                      send(&[List(&[Int(1),x,y,Null,Bool(false)])]);
+                      let pre=log();
+                      assert!(pre.contains("press(true")&&pre.contains("press(false"),"{case}: {pre}");
+                      send(&[List(&[Int(0),x,y,Int(2)])]);
+                      send(&[List(&[Int(6),x,y,Double(3.)])]);
+                      send(&[List(&[Int(8),x,y,Int(2)]),List(&[Int(1),x,y,Null,Bool(false)])]);
+                      let after=log();
+                      let actual=after.strip_prefix(&pre).unwrap().strip_prefix(" ").unwrap();
+                      println!("{case}: expected {expected:?}; actual {actual:?}");
+                      assert!(crate::free(id));
+                      if actual != expected { failures.push((case, actual.to_owned(), expected)); }
+                  }
+                  assert!(failures.is_empty(), "{failures:?}");
+              }
+
+          '''
+          candidate=old.replace(anchor,new+anchor)
+          handler="        Control::Release { point, .. } => Some(Control::PressHandlerEnd { point: Some(point) }),"
+          assert candidate.count(handler)==1
+          candidate=candidate.replace(handler, "        Control::DoubleTap { point, clicks } if clicks >= 2 => Some(Control::PressHandlerEnd { point: Some(point) }),\n"+handler)
+          p.write_text(candidate)
+          PY
+          git diff --check
+          git diff -- rust/bridge/src/page/interaction.rs
+      - name: Run new regression and entire existing bridge library suite
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          cargo test --locked --manifest-path rust/Cargo.toml -p loom-bridge --lib qa_second_click_release_order_matches_swift_recording -- --nocapture 2>&1 | tee evidence/press-order.log
+          cargo test --locked --manifest-path rust/Cargo.toml -p loom-bridge --lib 2>&1 | tee evidence/full-bridge.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: press-order-r2-evidence
+          path: evidence
