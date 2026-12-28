@@ -1,4 +1,4 @@
-name: Hosted TokenField native comparison R2
+name: Hosted TokenField native comparison R3
 on:
   push:
     branches: [qa/hosted-token-field-4622]
@@ -45,6 +45,25 @@ jobs:
       - name: Build native capture library
         working-directory: Devkit/gpui
         run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: Native focused harness without changing the existing suite
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          folder = Path("Devkit/desktop/Tests/LoomDesktopTests")
+          helper = (folder/"TestSupport.swift").read_text()
+          start = helper.index("func pictureData(_ screen: Screen")
+          end = helper.index("\nfunc pictureData(_ source:", start)
+          imports = helper[:helper.index("\n\nfunc find")]
+          (folder/"QAWindowCapture.swift").write_text(imports+"\n\n"+helper[start:end]+"\n")
+          package = Path("Devkit/desktop/Package.swift")
+          old = package.read_text()
+          anchor = 'exclude: ["CheckScreens"], swiftSettings: capture + portable'
+          assert old.count(anchor) == 1
+          replacement = 'exclude: ["CheckScreens"], sources: ["RustHostedTokenFieldTests.swift", "QAWindowCapture.swift"], swiftSettings: capture + portable'
+          package.write_text(old.replace(anchor, replacement))
+          PY
+          git diff --check
+          git diff -- Devkit/desktop/Package.swift
       - name: Actual hosted desktop regression
         working-directory: Devkit/desktop
         env:
