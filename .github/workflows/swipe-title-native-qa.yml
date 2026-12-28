@@ -15,11 +15,30 @@ jobs:
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: fec885908d9267bc718a00ad92fcc990c40e7fbb
+          persist-credentials: false
       - uses: ./.github/actions/setup-ffmpeg
       - name: Install native GPUI dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Add only the regression to the exact latest upstream tests
+        run: |
+          test "$(git rev-parse HEAD)" = fec885908d9267bc718a00ad92fcc990c40e7fbb
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          test=gzip.decompress(base64.b64decode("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"))
+          assert hashlib.sha256(test).hexdigest()=="ed58e7ad18e93cc15ddf9d911186fa4738e12649c948cc77c520efedbaca8e44"
+          p=pathlib.Path("rust/render/page_tests.rs")
+          old=p.read_bytes()
+          assert b"the_windowless_swiped_row_titles_match_the_native_window" not in old
+          assert b"Press { point: point(0), clicks: 1," in old
+          p.write_bytes(old+b"\n"+test)
+          PYCODE
+          git diff --check
+          git diff --stat
       - name: Actual GPUI native capture comparison
         working-directory: Devkit/gpui
         run: |
