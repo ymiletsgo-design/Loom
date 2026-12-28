@@ -21,10 +21,12 @@ final class RustHostedTokenFieldTests: XCTestCase {
             Spacer()
         }
         """
+        var initialReference: Data?, finalReference: Data?
         for rust in [false, true] {
             RustHostedPage.isOn = rust
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-            _ = try pictureData(screen, steps: [.wait(1)])
+            let initial = try pictureData(screen, steps: [.wait(1)])
+            if rust { XCTAssertEqual(initial, initialReference) } else { initialReference = initial }
             XCTAssertEqual(screen.drawsRustPage, rust, "must test the hosted engine, not silently fall back")
             func tokens() -> [Access.Node] {
                 screen.accessNodes().filter { $0.role == .button && $0.label.hasPrefix("P") }
@@ -57,6 +59,9 @@ final class RustHostedTokenFieldTests: XCTestCase {
             XCTAssertEqual(screen.runtime.value(of: "removals"), .int(2))
             XCTAssertEqual(tokens().map(\.label), ["P3"])
             XCTAssertEqual(screen.runtime.value(of: "query"), .string("abc"))
+            let final = try pictureData(screen, steps: [.click(150, 150), .wait(1)])
+            XCTAssertEqual(screen.drawsRustPage, rust)
+            if rust { XCTAssertEqual(final, finalReference) } else { finalReference = final }
         }
     }
 }
