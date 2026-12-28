@@ -1470,3 +1470,70 @@ fn rotated_spread_and_inset_shadows_render_without_error() {
     assert_eq!(inset_img.get_pixel(32, 21).0, [0, 0, 255, 255]);
     assert_eq!(inset_img.get_pixel(2, 2).0, [0, 0, 0, 255]);
 }
+
+
+#[test]
+fn the_windowless_large_tinted_picture_agrees_with_the_native_window() {
+    use loom_render::software::paint_with_pictures;
+    let _guard = media::tests::exclusive();
+    let bounds = Frame { x: 0., y: 0., width: 40., height: 40. };
+    let frame = Frame { x: 4., y: 4., width: 32., height: 32. };
+    let background = [Quad {
+        shape: BoxShape { frame: bounds, ..Default::default() },
+        color: 0xffffffff,
+        ..Default::default()
+    }];
+    let commands = [Command::Quad(0), Command::Picture(0)];
+    for scale in [1_f32, 2.] {
+        let surface = Surface { width: 40., height: 40., scale, effects: true };
+        let mut capture = Capture::open(40., 40., scale).unwrap();
+        let mut revision = Revision { session: 221, display: 0, resources: 0 };
+        for (width, height) in [(1024_usize, 8_usize), (8, 1024)] {
+            let bytes: Vec<u8> = (0..height).flat_map(|y| (0..width).flat_map(move |x| {
+                let position = if width >= height { x } else { y };
+                let length = width.max(height);
+                if position < length / 3 { [40, 100, 180, 255] }
+                else if position < length * 2 / 3 { [20, 50, 90, 128] }
+                else { [0; 4] }
+            })).collect();
+            let handle = media::loom_image_create();
+            assert!(media::loom_image_push_rows(handle, width as _, height as _, (width * 4) as _, Some(bytes.as_slice().into())));
+            revision.resources += 1;
+            for opacity in [1., 0.5, 0.] {
+                revision.display += 1;
+                let pictures = [Picture {
+                    handle, time: 0., shape: BoxShape { frame, ..Default::default() },
+                    image: frame, tint: Some(0xcc4400ff), opacity, grows: 1.,
+                }];
+                let list = DisplayList { commands: &commands, quads: &background, pictures: &pictures, ..Default::default() };
+                let window = capture.render(revision, list).unwrap().unwrap();
+                let software = paint_with_pictures(surface, list, RuntimeFrame {
+                    display: &Display::default(), resources: &(),
+                }, None, &DesktopPictures).unwrap();
+                let expected = window.as_raw();
+                let pixels = software.bgra();
+                assert_eq!(expected.len(), pixels.len());
+                let mut max = 0u8;
+                let mut sum = 0u64;
+                for (rgba, bgra) in expected.chunks_exact(4).zip(pixels.chunks_exact(4)) {
+                    for (a, b) in rgba.iter().zip([bgra[2], bgra[1], bgra[0], bgra[3]]) {
+                        let distance = a.abs_diff(b);
+                        max = max.max(distance);
+                        sum += u64::from(distance);
+                    }
+                }
+                let mean = sum as f64 / expected.len() as f64;
+                let sample = window.get_pixel((8. * scale) as u32, (8. * scale) as u32).0;
+                if opacity > 0. {
+                    assert!(sample[0] > sample[1] && sample[1] > sample[2], "native picture is not visibly tinted");
+                } else {
+                    assert_eq!(sample, [255; 4]);
+                }
+                assert_eq!(window.get_pixel((35. * scale) as u32, (35. * scale) as u32).0, [255; 4]);
+                eprintln!("large tint {width}x{height}, scale={scale}, opacity={opacity}: max={max} mean={mean:.6}");
+                assert!(max <= 3 && mean <= 0.3, "native tint pixels differ: {max}, {mean}");
+            }
+            media::loom_image_close(handle);
+        }
+    }
+}
