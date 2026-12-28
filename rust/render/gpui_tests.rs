@@ -1470,3 +1470,64 @@ fn rotated_spread_and_inset_shadows_render_without_error() {
     assert_eq!(inset_img.get_pixel(32, 21).0, [0, 0, 255, 255]);
     assert_eq!(inset_img.get_pixel(2, 2).0, [0, 0, 0, 255]);
 }
+
+
+#[test]
+fn the_windowless_inset_shadow_agrees_with_the_native_window() {
+    let _guard = media::tests::exclusive();
+    let background = [Quad {
+        shape: BoxShape {
+            frame: Frame { x: 0., y: 0., width: 40., height: 40. },
+            ..Default::default()
+        },
+        color: 0xffffffff,
+        ..Default::default()
+    }];
+    let commands = [Command::Quad(0), Command::Shadow(0)];
+    for scale in [1_f32, 2.] {
+        let mut capture = Capture::open(40., 40., scale).unwrap();
+        for (index, (radius, offset, blur, spread)) in [
+            (0., [0., 0.], 0., 3.),
+            (0., [3., -2.], 0., 2.),
+            (4., [0., 0.], 0., 3.),
+            (4., [1., -2.], 1.5, 2.),
+        ].into_iter().enumerate() {
+            let shadows = [Shadow {
+                shape: BoxShape {
+                    frame: Frame { x: 8., y: 8., width: 24., height: 24. },
+                    radii: [radius; 4],
+                    ..Default::default()
+                },
+                offset,
+                blur,
+                spread,
+                inset: true,
+                color: 0x0044ccff,
+            }];
+            let list = DisplayList { commands: &commands, quads: &background, shadows: &shadows, ..Default::default() };
+            let window = capture.render(Revision { session: 187, display: index as u64 + 1, resources: 1 }, list).unwrap().unwrap();
+            let software = loom_render::software::paint(loom_render::list::Surface {
+                width: 40., height: 40., scale, effects: true,
+            }, list, &loom_render::runtime::Display::default()).unwrap();
+            let expected = window.as_raw();
+            let pixels = software.bgra();
+            assert_eq!(expected.len(), pixels.len());
+            let mut max = 0u8;
+            let mut sum = 0u64;
+            for (rgba, bgra) in expected.chunks_exact(4).zip(pixels.chunks_exact(4)) {
+                for (a, b) in rgba.iter().zip([bgra[2], bgra[1], bgra[0], bgra[3]]) {
+                    let distance = a.abs_diff(b);
+                    max = max.max(distance);
+                    sum += u64::from(distance);
+                }
+            }
+            let mean = sum as f64 / expected.len() as f64;
+            eprintln!("inset shadow case={index} scale={scale} max={max} mean={mean:.6}");
+            if radius == 0. && blur == 0. {
+                assert_eq!(max, 0, "sharp integral inset shadow, scale {scale}, case {index}");
+            } else {
+                assert!(max <= 24 && mean <= 2., "native painter differs at {scale}x, case {index}: {max}, {mean}");
+            }
+        }
+    }
+}
