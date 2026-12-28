@@ -1,0 +1,83 @@
+name: Hosted TokenField AG02 exact native regression QA
+on:
+  push:
+    branches: [qa-hosted-scene3d-4622]
+    paths:
+      - '.github/workflows/hosted-token-ag02-qa.yml'
+      - 'Devkit/desktop/Tests/LoomDesktopTests/RustHostedSimpleSceneTests.swift'
+      - 'Sources/**'
+      - 'rust/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ymiletsgo-design/Loom
+          ref: 368a4a0b19e6af15fdbb5aca3b5ef153c259e140
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build required standalone bridge for SwiftPM tools
+        run: |
+          bash Scripts/build-rust.sh
+          test -s rust/target/release/libloom_bridge.a
+          nm --defined-only rust/target/release/libloom_bridge.a 2>/dev/null | grep " loom_clock_timeline_free$"
+      - name: Build native capture library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: Native focused harness without changing the existing suite
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          folder = Path("Devkit/desktop/Tests/LoomDesktopTests")
+          helper = (folder/"TestSupport.swift").read_text()
+          start = helper.index("func pictureData(_ screen: Screen")
+          end = helper.index("\nfunc pictureData(_ source:", start)
+          imports = helper[:helper.index("\n\nfunc find")]
+          capture = helper[start:end]
+          anchor = '    return try Data(contentsOf: file)'
+          assert capture.count(anchor) == 1
+          capture = capture.replace(anchor, '    let data = try Data(contentsOf: file)\n    if let folder = ProcessInfo.processInfo.environment["LOOM_TEST_CAPTURE_DIR"] {\n        let prefix = screen.drawsRustPage ? "rust" : "swift"\n        let path = URL(fileURLWithPath: folder).appendingPathComponent(prefix + "-" + UUID().uuidString + ".png")\n        try data.write(to: path)\n        print("CAPTURE \(path.path)")\n    }\n    return data')
+          (folder/"QAWindowCapture.swift").write_text(imports+"\n\n"+capture+"\n")
+          package = Path("Devkit/desktop/Package.swift")
+          old = package.read_text()
+          anchor = 'exclude: ["CheckScreens"], swiftSettings: capture + portable'
+          assert old.count(anchor) == 1
+          replacement = 'exclude: ["CheckScreens"], sources: ["RustHostedTokenFieldTests.swift", "QAWindowCapture.swift"], swiftSettings: capture + portable'
+          package.write_text(old.replace(anchor, replacement))
+          PY
+          test "$(git rev-parse HEAD)" = "368a4a0b19e6af15fdbb5aca3b5ef153c259e140"
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/RustHostedTokenFieldTests.swift)" = 6d3428b9929c2b373e128c2566bba3ed90c9974e
+          git diff --check
+          git diff -- Devkit/desktop/Package.swift
+      - name: Actual AG02 native hosted regression
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_EFFECTS: '0'
+        run: |
+          set -o pipefail
+          export LOOM_RUST_LIBRARY="$PWD/../../rust/target/release"
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          mkdir -p "$PWD/captures"
+          export LOOM_TEST_CAPTURE_DIR="$PWD/captures"
+          xvfb-run -a swift test --filter 'RustHostedTokenFieldTests' 2>&1 | tee hosted-token-ag02.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-token-ag02-evidence
+          path: |
+            Devkit/desktop/hosted-token-ag02.log
+            Devkit/desktop/captures/*.png
