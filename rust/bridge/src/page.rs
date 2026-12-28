@@ -58,6 +58,7 @@ struct LivePage {
     moves: list_moves::Moves,
     swipe_calls: Vec<swipes::Call>,
     key_calls: Vec<swipes::KeyCall>,
+    token_calls: Vec<swipes::TokenCall>,
     element_scratch: Vec<u8>,
     control_resources: Vec<Vec<u8>>,
     metrics: Measurements,
@@ -585,21 +586,26 @@ impl Hosted {
     }
 
     fn title(&mut self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
+        self.title_at(title, size, weight, design, None)
+    }
+
+    fn title_at(&mut self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>, room: Option<f64>) -> Option<Size> {
+        let offered = room.unwrap_or(f64::INFINITY);
         self.reset_scratch();
-        self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
+        self.scratch.extend_from_slice(&offered.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
-        host::append_title(title, size, weight, design, None, &mut self.scratch)?;
+        host::append_title(title, size, weight, design, None, room.is_some(), &mut self.scratch)?;
         let body = &self.scratch[8..];
         if let Some(cache) = self.texts.get(body)
-            && let Some((known, _)) = cache.find(f64::INFINITY, f64::INFINITY)
+            && let Some((known, _)) = cache.find(offered, offered)
         {
             return Some(known.size);
         }
         let ([width, height], broke) = self.text_sizes()?;
         let size = Size { width, height };
         let sample = TextSample {
-            raw_width: f64::INFINITY,
-            floored_width: f64::INFINITY,
+            raw_width: offered,
+            floored_width: offered,
             answer: TextAnswer {
                 size,
                 reusable: true,
@@ -851,10 +857,7 @@ impl TextHost for Measurements {
             500. => Some("medium"),
             _ => return None,
         };
-        if room.is_some() {
-            return None;
-        }
-        self.hosted.as_mut()?.title(text, size, weight, None)
+        self.hosted.as_mut()?.title_at(text, size, weight, None, room)
     }
 
     fn icon_size(&mut self, name: &str) -> Option<Size> {
@@ -1108,6 +1111,7 @@ fn configured(
                         control_resources: Vec::new(),
                         swipe_calls: Vec::new(),
                         key_calls: Vec::new(),
+                        token_calls: Vec::new(),
                         page,
                         surface,
                         shown: (f64::NAN, 0.),
@@ -1303,6 +1307,7 @@ pub(crate) fn open_hosted(
                     moves: Default::default(),
                     swipe_calls: Vec::new(),
                     key_calls: Vec::new(),
+                    token_calls: Vec::new(),
                     element_scratch: Vec::new(),
                     control_resources: Vec::new(),
                     page,
@@ -1370,7 +1375,7 @@ impl ControlResources<'_> {
 
     pub(crate) fn store(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: u32) -> Option<u32> {
         let mut bytes = Vec::new();
-        host::append_title(text, size, weight, design, Some(color), &mut bytes)?;
+        host::append_title(text, size, weight, design, Some(color), false, &mut bytes)?;
         self.keep(bytes)
     }
 

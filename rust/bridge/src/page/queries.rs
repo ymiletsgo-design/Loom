@@ -167,6 +167,9 @@ fn answer(handle: &PageHandle, request: &[Input<'_>]) -> Option<Vec<u8>> {
             super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
         }
         [Input::Text("keys")] => super::swipes::write_keys(&mut w, std::mem::take(&mut live.key_calls))?,
+        [Input::Text("tokenCalls")] => super::swipes::write_tokens(&mut w, std::mem::take(&mut live.token_calls))?,
+        [Input::Text("tokenHeld")] => w.byte(page.holds_token().into())?,
+        [Input::Text("tokenFocus")] => w.byte(page.token_has_focus().into())?,
         [Input::Text("rows"), Input::Int(node)] => {
             super::swipes::rows(&mut w, page.snapshot().ok()?.session, node)?;
         }

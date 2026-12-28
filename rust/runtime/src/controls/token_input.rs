@@ -236,6 +236,10 @@ impl PageLayout {
         Ok(())
     }
 
+    pub fn holds_token(&self) -> bool {
+        self.tokens.held.is_some()
+    }
+
     pub fn chosen_token(&self, instance: u32) -> Option<TokenKey> {
         self.active_field(instance)?.token
     }

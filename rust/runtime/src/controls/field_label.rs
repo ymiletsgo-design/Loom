@@ -399,7 +399,9 @@ impl FieldLabel {
             layout.fields,
         );
         let follows_text = plain && !hint && limit <= 1 && layout.fields.aligns_by_writing_direction;
-        let mut align = if !follows_text {
+        let mut align = if token && rtl {
+            Align::End
+        } else if !follows_text {
             field_alignment(paint.align, paint.natural, rtl, limit > 1)
         } else if active.map_or_else(
             || starts_right_to_left(&bound),

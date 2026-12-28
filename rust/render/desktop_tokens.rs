@@ -165,7 +165,7 @@ pub(super) fn prepare(
                     block: label.block,
                     label: [
                         if rtl { w - label.width - 9. } else { 9. },
-                        ((22. - label.height) / 2.).round() + label.ascent,
+                        ((22. - (label.height + (label.height * 0.12).floor())) / 2.).round() + label.ascent,
                     ],
                     clear: if rtl { 8. } else { w - 21. },
                     failed: failed.contains(&id),
@@ -228,7 +228,7 @@ pub(super) fn prepare(
             block: label.block,
             line: 0,
             x: placed(point.x + 9., label.width) as f32,
-            baseline: (y + ((22. - label.height) / 2.).round() + label.ascent) as f32,
+            baseline: (y + ((22. - (label.height + (label.height * 0.12).floor())) / 2.).round() + label.ascent) as f32,
             scale: 1.,
             opacity: 1.,
             tint: Some(text),

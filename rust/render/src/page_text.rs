@@ -242,15 +242,18 @@ impl TextRequest<'_> {
     }
 
     pub fn origin(&self, text_height: f64) -> [f64; 2] {
-        use loom_runtime::layout::tree::Kind;
+        [self.inner.x, self.inner.y + origin_offset(self.kind, self.inner.height, text_height)]
+    }
+}
 
-        let center = (self.inner.height - text_height) * 0.5;
-        let offset = if self.kind == Kind::SearchField as u8 {
-            center
-        } else {
-            center.round().max(0.)
-        };
-        [self.inner.x, self.inner.y + offset]
+fn origin_offset(kind: u8, inner_height: f64, text_height: f64) -> f64 {
+    use loom_runtime::layout::tree::Kind;
+
+    let center = (inner_height - text_height) * 0.5;
+    if matches!(Kind::from_code(kind), Some(Kind::SearchField | Kind::TokenField)) {
+        center
+    } else {
+        center.round().max(0.)
     }
 }
 
@@ -1456,4 +1459,12 @@ fn fractional_text_checks_all_four_device_edges() {
     assert!(off_grid(Frame { width: 5.125, ..bounds }, 2.));
     assert!(off_grid(Frame { height: 17.1, ..bounds }, 2.));
     assert!(!off_grid(Frame { x: 6.004, ..bounds }, 2.));
+}
+
+#[test]
+fn token_field_origin_keeps_fractional_center() {
+    use loom_runtime::layout::tree::Kind;
+    assert_eq!(origin_offset(Kind::TokenField as u8, 22., 17.), 2.5);
+    assert_eq!(origin_offset(Kind::SearchField as u8, 22., 17.), 2.5);
+    assert_eq!(origin_offset(Kind::TextField as u8, 22., 17.), 3.);
 }

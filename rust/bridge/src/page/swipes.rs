@@ -55,6 +55,29 @@ pub(super) fn key_call(session: &Session<'_>, change: &Change) -> Option<KeyCall
     Some(KeyCall { control: place(session, instance)?, does })
 }
 
+pub(super) struct TokenCall {
+    field: (InstanceId, u32),
+    id: Option<i64>,
+}
+
+pub(super) fn token_call(session: &Session<'_>, change: &Change) -> Option<TokenCall> {
+    let Change::RemoveToken { instance, id } = *change else { return None };
+    Some(TokenCall { field: place(session, instance)?, id })
+}
+
+pub(super) fn write_tokens(w: &mut Writer, calls: Vec<TokenCall>) -> Option<()> {
+    w.count(calls.len())?;
+    for TokenCall { field, id } in calls {
+        w.open(3)?;
+        w.place(field)?;
+        match id {
+            Some(id) => w.whole(id)?,
+            None => w.byte(0)?,
+        }
+    }
+    Some(())
+}
+
 pub(super) fn write_keys(w: &mut Writer, calls: Vec<KeyCall>) -> Option<()> {
     w.count(calls.len())?;
     for KeyCall { control, does } in calls {

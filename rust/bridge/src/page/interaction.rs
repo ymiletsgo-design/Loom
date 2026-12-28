@@ -468,6 +468,7 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
             if live.metrics.hosted.is_some() {
                 let by_key = events.iter().any(|input| matches!(input.event, Control::Key(_)));
                 live.key_calls = changes.iter().filter(|_| by_key).filter_map(|change| super::swipes::key_call(snap.session, change)).collect();
+                live.token_calls.extend(changes.iter().filter_map(|change| super::swipes::token_call(snap.session, change)));
                 live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
             }
             let mut looks = changes
@@ -1713,5 +1714,170 @@ mod tests {
         }
         told(0., 59.);
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn hosted_token_field_clicks_keys_removes_once_and_tells_live_selection() {
+        let source = r#"
+        state people = [["id": 1, "title": "P1"], ["id": 2, "title": "P2"], ["id": 3, "title": "P3"]]
+        state query = "abc"
+        VStack(spacing: 0, alignment: .leading) {
+            TokenField("Find", text: $query, tokens: people).id("t").frame(width: 300, height: 60)
+                .onRemove { people = filter(people, p => p.id != id) }
+            Spacer()
+        }
+        "#;
+        let send_flags = |id, flags: i64, event: &[Input<'_>]| {
+            let surface = [320, 480, 0, 1, 1, flags, 1, 1].map(Input::Int);
+            let mut packet = b"LPI1".to_vec();
+            packet.extend(written(&[
+                Input::List(&surface),
+                Input::List(&[]),
+                Input::List(&[Input::Int(0), Input::Int(0), Input::Int(0)]),
+                Input::List(&[Input::List(event)]),
+            ]));
+            let answer = dispatch(id, Some(&packet));
+            assert_eq!(answer.state, crate::DONE);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            bytes
+        };
+        let send = |id, event: &[Input<'_>]| send_flags(id, 4, event);
+        let query_byte = |id, name| crate::page::queries::query(id, &[Input::Text(name)]).unwrap()[0];
+        let token_calls = |id| {
+            let bytes = [&b"LPI1\x06"[..], &crate::page::queries::query(id, &[Input::Text("tokenCalls")]).unwrap()].concat();
+            packet(&bytes, |root| {
+                list(root)?
+                    .iter()
+                    .map(|&row| match list(row)? {
+                        &[_, _, Input::Int(token)] => Some(Some(token)),
+                        &[_, _, Input::Null] => Some(None),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .unwrap()
+        };
+        let told_tokens = |id| {
+            let area = Frame { x: 0., y: 0., width: 300., height: 200. };
+            let answer = crate::page::told(id, false, area);
+            assert_eq!(answer.state, crate::DONE);
+            let bytes = find::<Vec<u8>>(answer.id).unwrap().to_vec();
+            assert!(crate::free(answer.id));
+            packet(&bytes, |root| {
+                let mut found = Vec::new();
+                for &row in list(root)? {
+                    let fields = list(row)?;
+                    if matches!(fields[2], Input::Int(1)) {
+                        let selected = matches!(fields[6], Input::Bool(true));
+                        let label = match fields[12] {
+                            Input::Text(text) => text.to_owned(),
+                            _ => return None,
+                        };
+                        let x = scalar(fields[7])?;
+                        let y = scalar(fields[8])?;
+                        let w = scalar(fields[9])?;
+                        let h = scalar(fields[10])?;
+                        found.push((label, selected, x, y, w, h));
+                    }
+                }
+                Some(found)
+            })
+            .unwrap()
+        };
+        let caret = |id| {
+            let handle = find::<PageHandle>(id).unwrap();
+            let guard = handle.lock().unwrap();
+            let edit = guard.as_ref().unwrap().page.field_edit().unwrap();
+            (edit.anchor(), edit.caret(), edit.text().to_owned())
+        };
+        let set_people = |id, items: &[(i64, &str)]| {
+            let rows: Vec<_> = items.iter().map(|&(k, t)| [("id", Input::Int(k)), ("title", Input::Text(t))]).collect();
+            let list_rows: Vec<_> = rows.iter().map(|r| Input::Record(r)).collect();
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            let surface = loom_runtime::page::Surface {
+                viewport: loom_runtime::layout::box_model::Size { width: 320., height: 480. },
+                ..live.surface
+            };
+            super::super::perform(
+                live,
+                surface,
+                &[loom_runtime::session::Event::Set(loom_runtime::model::SlotId(0), Input::List(&list_rows))],
+                &[],
+                super::super::Output::Advance,
+            )
+            .unwrap();
+        };
+
+        let id = hosted(source);
+        let tokens = told_tokens(id);
+        assert_eq!(tokens.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P1", "P2", "P3"]);
+        assert!(tokens.iter().all(|t| !t.1));
+        let p2 = &tokens[1];
+        assert_eq!(send(id, &[Input::Int(0), Input::Double(p2.2 + 4.), Input::Double(p2.3 + p2.5 / 2.), Input::Int(1)])[4], 1);
+        assert_eq!(query_byte(id, "tokenHeld"), 1);
+        assert_eq!(query_byte(id, "tokenFocus"), 0);
+        send(id, &[Input::Int(1), Input::Double(p2.2 + 4.), Input::Double(p2.3 + p2.5 / 2.), Input::Null, Input::Bool(false)]);
+        assert_eq!(query_byte(id, "tokenHeld"), 0);
+        assert_eq!(query_byte(id, "tokenFocus"), 1);
+        assert_eq!(caret(id), (0, 0, "abc".into()));
+        assert_eq!(told_tokens(id).iter().filter(|t| t.1).map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P2"]);
+
+        assert_eq!(send(id, &[Input::Int(4), Input::Text("left"), Input::Bool(false)])[4], 1);
+        assert_eq!(told_tokens(id).iter().filter(|t| t.1).map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P1"]);
+        assert_eq!(send(id, &[Input::Int(4), Input::Text("right"), Input::Bool(false)])[4], 1);
+        assert_eq!(told_tokens(id).iter().filter(|t| t.1).map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P2"]);
+
+        assert_eq!(send(id, &[Input::Int(4), Input::Text("backspace"), Input::Bool(false)])[4], 1);
+        assert_eq!(token_calls(id), [Some(2)]);
+        assert!(token_calls(id).is_empty());
+        set_people(id, &[(1, "P1"), (3, "P3")]);
+        assert_eq!(told_tokens(id).iter().map(|t| (t.0.as_str(), t.1)).collect::<Vec<_>>(), [("P1", false), ("P3", true)]);
+        assert_eq!(caret(id), (0, 0, "abc".into()));
+
+        let p1 = told_tokens(id)[0].clone();
+        let clear_x = p1.2 + p1.4 - 14.5;
+        assert_eq!(send(id, &[Input::Int(0), Input::Double(clear_x), Input::Double(p1.3 + p1.5 / 2.), Input::Int(1)])[4], 1);
+        assert_eq!(query_byte(id, "tokenHeld"), 1);
+        send(id, &[Input::Int(1), Input::Double(clear_x), Input::Double(p1.3 + p1.5 / 2.), Input::Null, Input::Bool(false)]);
+        assert_eq!(token_calls(id), [Some(1)]);
+        assert!(token_calls(id).is_empty());
+        set_people(id, &[(3, "P3")]);
+        assert_eq!(told_tokens(id).iter().map(|t| (t.0.as_str(), t.1)).collect::<Vec<_>>(), [("P3", true)]);
+
+        let press_empty = send(id, &[Input::Int(16), Input::Null, Input::Int(150), Input::Int(150), Input::Int(1), Input::Bool(false)]);
+        assert_eq!(press_empty[4], 8);
+        assert_eq!(query_byte(id, "tokenFocus"), 0);
+        assert_eq!(told_tokens(id).iter().map(|t| (t.0.as_str(), t.1)).collect::<Vec<_>>(), [("P3", false)]);
+        assert!(crate::free(id));
+
+        let rtl_id = crate::page::host::tests::hosted_surface(&test_document(source), 1, 6);
+        let rtl_tokens = told_tokens(rtl_id);
+        assert!(rtl_tokens[0].2 > rtl_tokens[1].2 && rtl_tokens[1].2 > rtl_tokens[2].2, "{rtl_tokens:?}");
+        let p2_rtl = &rtl_tokens[1];
+        assert_eq!(send_flags(rtl_id, 6, &[Input::Int(0), Input::Double(p2_rtl.2 + p2_rtl.4 - 4.), Input::Double(p2_rtl.3 + p2_rtl.5 / 2.), Input::Int(1)])[4], 1);
+        send_flags(rtl_id, 6, &[Input::Int(1), Input::Double(p2_rtl.2 + p2_rtl.4 - 4.), Input::Double(p2_rtl.3 + p2_rtl.5 / 2.), Input::Null, Input::Bool(false)]);
+        assert_eq!(query_byte(rtl_id, "tokenFocus"), 1);
+        assert_eq!(send_flags(rtl_id, 6, &[Input::Int(4), Input::Text("right"), Input::Bool(false)])[4], 1);
+        assert_eq!(told_tokens(rtl_id).iter().filter(|t| t.1).map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P1"]);
+        assert_eq!(send_flags(rtl_id, 6, &[Input::Int(4), Input::Text("left"), Input::Bool(false)])[4], 1);
+        assert_eq!(told_tokens(rtl_id).iter().filter(|t| t.1).map(|t| t.0.as_str()).collect::<Vec<_>>(), ["P2"]);
+        assert!(crate::free(rtl_id));
+
+        let empty_source = r#"
+        state people = []
+        state query = ""
+        TokenField("Find", text: $query, tokens: people).frame(width: 200, height: 32)
+            .onRemove { }
+        "#;
+        let empty_id = hosted(empty_source);
+        send(empty_id, &[Input::Int(16), Input::Null, Input::Int(20), Input::Int(16), Input::Int(1), Input::Bool(false)]);
+        assert_eq!(query_byte(empty_id, "tokenFocus"), 1);
+        assert_eq!(send(empty_id, &[Input::Int(4), Input::Text("backspace"), Input::Bool(false)])[4], 1);
+        assert_eq!(token_calls(empty_id), [None]);
+        assert!(token_calls(empty_id).is_empty());
+        assert!(crate::free(empty_id));
     }
 }

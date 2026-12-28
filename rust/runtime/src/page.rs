@@ -1057,7 +1057,11 @@ impl<'doc> Page<'doc> {
                 self.layout.redraw();
             }
             self.pager_turns.clear();
+            let is_token_action = matches!(action, AccessAction::Token(_));
             self.present_with_field(self.surface, host, false, None, Some(captured))?;
+            if is_token_action {
+                self.sync_token_editor();
+            }
             Ok(true)
         }))
         .unwrap_or(Err(Error::PageFault));
@@ -2651,6 +2655,41 @@ impl<'doc> Page<'doc> {
         spot(&self.layout, point, typing.drag.paragraph.is_some())
     }
 
+    pub fn holds_token(&self) -> bool {
+        self.layout.holds_token()
+    }
+
+    pub fn token_has_focus(&self) -> bool {
+        self.focus().is_some_and(|instance| self.layout.has_tokens(&self.session, instance))
+    }
+
+    fn sync_token_editor(&mut self) {
+        let Some(interaction) = self.interaction.as_mut() else { return };
+        let Some(instance) = interaction.controls.focus else { return };
+        if !self.layout.has_tokens(&self.session, instance) {
+            return;
+        }
+        let Some(active) = self.layout.active_field(instance) else {
+            interaction.typing = None;
+            return;
+        };
+        let system = if cfg!(windows) {
+            crate::controls::input_keys::System::Windows
+        } else {
+            crate::controls::input_keys::System::Linux
+        };
+        let typing = interaction.typing.insert(crate::controls::typing::Typing::new(
+            active.identity,
+            active.edit.committed_text(),
+            false,
+            0,
+            system,
+        ));
+        let to = if active.token.is_some() { 0 } else { typing.editor.edit.length() };
+        typing.editor.edit.select(to, to);
+        typing.keep_side();
+    }
+
     pub fn field_edit(&self) -> Option<&crate::controls::field::TextEdit> {
         let state = self.interaction.as_ref()?;
         let focused = state.controls.focused(self.session.instances())?;
@@ -3060,11 +3099,19 @@ impl<'doc> Page<'doc> {
             } else {
                 None
             };
+            let chose_token = interaction
+                .controls
+                .changes()
+                .iter()
+                .any(|change| matches!(change, Change::ChooseToken { .. }));
             if changed || field.is_some() {
                 let captured = interaction
                     .controls
                     .capture(&mut self.session);
                 self.present_with_field(surface, host, false, field, Some(captured))?;
+                if chose_token {
+                    self.sync_token_editor();
+                }
             }
             Ok(())
         }))

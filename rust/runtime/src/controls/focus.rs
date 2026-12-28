@@ -157,7 +157,7 @@ impl Scene<'_> {
     pub(crate) fn opens_field(&self, instances: &[Instance], id: u32) -> bool {
         let control = self.targets[id as usize].control;
         match Kind::from_code(instances[id as usize].kind) {
-            Some(Kind::TextField) => !control.disabled && !control.busy,
+            Some(Kind::TextField | Kind::TokenField) => !control.disabled && !control.busy,
             Some(Kind::TimePicker) => !control.disabled,
             Some(Kind::KeyEntry | Kind::CodeField) => true,
             _ => false,

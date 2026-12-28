@@ -49,6 +49,39 @@ extension Screen {
         return answer.number()
     }
 
+    private static var pressedRustTokenScreen: Screen?
+
+    func pressRustToken() -> Bool {
+        guard drawsRustPage, hostedPage?.takesKeys == true, hostedPage?.holdsToken == true else { return false }
+        takeRustKeys()
+        Self.pressedRustTokenScreen = self
+        return true
+    }
+
+    func releaseRustToken(_ p: CGPoint, modifiers: UInt32) -> Bool {
+        guard Self.pressedRustTokenScreen === self else { return false }
+        Self.pressedRustTokenScreen = nil
+        hostedPointer([[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(false)]], at: p, modifiers: modifiers)
+        runRustTokenCalls()
+        if drawsRustPage, hostedPage?.takesKeys == true, hostedPage?.tokenHasFocus == true {
+            Self.rustTypingScreen = self
+            publishRustField()
+        } else if Self.rustTypist === self {
+            publishRustField()
+        }
+        return true
+    }
+
+    private func runRustTokenCalls() {
+        guard let calls = hostedPage?.takeTokenCalls(), !calls.isEmpty else { return }
+        for (element, id) in calls {
+            if let action = element.style.onRemove {
+                runtime.perform(action: action, on: element, arguments: [id.map(Value.int) ?? .null], directInput: true)
+            }
+        }
+        hostedPage?.follow(runtime)
+    }
+
     func takeRustKeys() {
         guard let typist = Self.rustTypist, typist !== self else { return }
         typist.sendRust([[.int(16), .int(-1)]])
@@ -94,6 +127,13 @@ extension Screen {
             if Self.typesCode, sendRust([[.int(11), .string(name), .null, .int(Int(flags))]]) { return }
             sendRust([[.int(5), .bool(modifiers & 1 == 0)], [.int(19)]])
             return _ = sendRust([[.int(15)]])
+        }
+        let extending = modifiers & 1 != 0, command = modifiers & 16 != 0, word = modifiers & 4 != 0 || (modifiers & 2 != 0 && modifiers & 16 != 0)
+        if ["left", "right", "backspace", "enter"].contains(name), !Self.composesInRust, !word, !command,
+           !extending || name == "backspace" || name == "enter", hostedPage?.tokenHasFocus == true,
+           sendRust([[.int(4), .string(name), .bool(modifiers & 32 != 0)]], modifiers: flags) {
+            if name == "enter" { returned?() }
+            return
         }
         guard Self.rustField.identity.isEmpty else { return _ = sendRust([[.int(11), .string(name), name.count == 1 ? .string(name) : .null, .int(Int(flags))]]) }
         sendRust([[.int(4), .string(name), .bool(modifiers & 32 != 0)]], modifiers: flags)
@@ -143,6 +183,7 @@ extension Screen {
             hostedPage?.follow(runtime)
         }
         if flags & 64 != 0 { Self.beep() }
+        runRustTokenCalls()
         if flags & 8 != 0 { Self.leaveRustField() } else { publishRustField() }
         if flags & 16 != 0 { returned?() }
         return flags & 1 != 0

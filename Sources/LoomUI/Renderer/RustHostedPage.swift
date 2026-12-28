@@ -14,7 +14,7 @@ final class RustHostedPage {
     struct RowRules: Equatable { var fades = false, backdrop: String? }
     private(set) var now = 0.0
     private let swipes: RowSwipes
-    private(set) var usesSwipes = false, holdsSwipes = true, isSwiping = false
+    private(set) var usesSwipes = false, holdsSwipes = true, isSwiping = false, hasTokenFields = false
     private var held: LoomRustSwipe.Held?, swiped: (id: Int, element: Weak)?
     private struct Weak { weak var element: Element? }
     var rowRules = RowRules() { didSet { if rowRules != oldValue { sendRowRules() } } }
@@ -54,14 +54,15 @@ final class RustHostedPage {
     }
 
     private static func takesKeys(_ runtime: LoomRuntime) -> Bool {
-        guard runtime.document.nodes.contains(where: { [.textField, .timePicker, .keyEntry, .codeField].contains($0.kind) }),
+        guard runtime.document.nodes.contains(where: { [.textField, .tokenField, .timePicker, .keyEntry, .codeField].contains($0.kind) }),
               !["key", "fieldKey", "paste"].contains(where: runtime.hasHandler) else { return false }
         return runtime.document.nodes.allSatisfy { node in
             switch node.kind {
             case .textField: return !node.props.contains { [.onChange, .onTap, .onFocus, .secure, .limit, .allow, .secretField].contains($0.key) }
+            case .tokenField: return runtime.document.slot(named: "$focusedField") == nil && !node.props.contains { [.onChange, .onTap, .onFocus, .secure, .limit, .allow, .secretField].contains($0.key) }
             case .codeField where node.props.contains { $0.key == .secretField }: return false
             case .timePicker, .keyEntry, .codeField: return runtime.document.slot(named: "$focusedField") == nil && (node.kind == .timePicker || !node.props.contains { $0.key == .onFocus })
-            case .searchField, .tokenField: return false
+            case .searchField: return false
             default: return !node.kind.isScroll || !holdsPicker(node, runtime.document.nodes)
             }
         }
@@ -126,8 +127,8 @@ final class RustHostedPage {
         return data
     }
 
-    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??) {
-        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil) }
+    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??, consumed: Bool) {
+        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil, false) }
         let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
         let looks = Int(number(5))
         var cursor: UInt32??
@@ -135,7 +136,7 @@ final class RustHostedPage {
             let kind = number(start + 1)
             cursor = .some(kind == .max ? nil : kind)
         }
-        return (data.count > 9 + 5 * looks, cursor)
+        return (data.count > 9 + 5 * looks, cursor, data[4] != 0)
     }
 
     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
@@ -188,6 +189,23 @@ final class RustHostedPage {
 
     func takeKeys() -> [(Element, Value)] {
         (ask([.string("keys")]) ?? []).compactMap(LoomRustSwipe.Call.init).compactMap { call in element(call.id, call.node).map { ($0, call.argument) } }
+    }
+
+    var holdsToken: Bool {
+        guard hasTokenFields, var reader = observe([.string("tokenHeld")]) else { return false }
+        return reader.byte() == 1
+    }
+
+    var tokenHasFocus: Bool {
+        guard hasTokenFields, var reader = observe([.string("tokenFocus")]) else { return false }
+        return reader.byte() == 1
+    }
+
+    func takeTokenCalls() -> [(Element, Int?)] {
+        guard hasTokenFields else { return [] }
+        return (ask([.string("tokenCalls")]) ?? []).compactMap(LoomRustSwipe.Call.init).compactMap { call in
+            element(call.id, call.node).map { ($0, call.argument.asInt) }
+        }
     }
 
     func takeSwipes() {
@@ -297,7 +315,7 @@ final class RustHostedPage {
         (session, reason, self.surface, takesKeys) = (nil, nil, surface, Self.takesKeys(runtime))
         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
         (slides, ghosts, fades, recordsRows) = ([], [:], [], false)
-        (usesSwipes, isSwiping, held, swiped) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil)
+        (usesSwipes, isSwiping, held, swiped, hasTokenFields) = (runtime.document.uses(.reveal, .onSwipe), false, nil, nil, runtime.document.nodes.contains { $0.kind == .tokenField })
         let colors = Value.record(palette.colors.mapValues { ink in .list([ink.r, ink.g, ink.b, ink.a].map { .double(min(1, max(0, $0))) }) })
         runtime.setRustSync(true)
         session = LoomRustSession(runtime, text: type, settings: .list(values(surface)), colors: colors, drawsPins: true)

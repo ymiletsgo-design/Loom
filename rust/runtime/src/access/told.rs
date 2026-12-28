@@ -170,7 +170,7 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             Role::MenuItem => ToldRole::MenuItem,
             Role::TabGroup => ToldRole::TabGroup,
             Role::RadioGroup => ToldRole::RadioGroup,
-            Role::TextField if kind == Kind::KeyEntry => ToldRole::Field,
+            Role::TextField if matches!(kind, Kind::KeyEntry | Kind::TokenField) => ToldRole::Field,
             Role::TextField | Role::ScrollBar | Role::CodeField | Role::TimePicker | Role::Tokens => return Ok(None),
         }))
     }
@@ -205,6 +205,9 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             self.tell_segments(node, rows)?;
             return Ok(true);
         }
+        if kind == Kind::TokenField && node.role == Role::Tokens {
+            return self.tell_tokens(node, rows);
+        }
         if kind == Kind::Media && node.role == Role::Group
             && self.value(instance, key::LABEL)? == Value::Null && self.value(instance, key::ROLE)? == Value::Null
         {
@@ -234,10 +237,16 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             }
         }
         let selected = self.value(instance, key::SELECTED)?;
+        let frame = if kind == Kind::TokenField && node.role == Role::TextField {
+            let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+            self.token_part_frame(instance, frames.input)?
+        } else {
+            self.frame(node, kind)?
+        };
         let mut row = Told {
             instance,
             role,
-            frame: self.frame(node, kind)?,
+            frame,
             label: node.label.clone(),
             value: node.value.clone().unwrap_or_default(),
             help: node.help.clone(),
@@ -363,6 +372,39 @@ impl<P: ToldPlaces> Teller<'_, '_, P> {
             rows.push(button);
         }
         Ok(())
+    }
+
+    fn token_part_frame(&self, instance: u32, part: Frame) -> Result<Frame> {
+        if part.width <= 0. || part.height <= 0. {
+            return Ok(Frame::default());
+        }
+        self.part_frame(instance, Some(part))
+    }
+
+    fn tell_tokens(&self, node: &AccessNode, rows: &mut Vec<Told>) -> Result<bool> {
+        let instance = node.instance;
+        let Some(frames) = self.layout.token_frames(self.session, instance) else { return Ok(false) };
+        let split = super::tokens::tokens(self.session, self.layout, node)?;
+        let keys = crate::controls::token_input::token_keys(self.session, instance)?;
+        let is_waiting = waits(self.session, instance)?;
+        for ((token, key), frame) in split.items.into_iter().zip(keys).zip(frames.tokens) {
+            let mut row = Told {
+                instance,
+                part: key.part,
+                role: ToldRole::Button,
+                frame: self.token_part_frame(instance, frame)?,
+                label: token.title,
+                is_enabled: node.enabled,
+                is_selected: Some(token.is_selected),
+                allowed: split.allowed,
+                ..Told::default()
+            };
+            if is_waiting {
+                self.wait(&mut row, Kind::TokenField);
+            }
+            rows.push(row);
+        }
+        Ok(true)
     }
 }
 

@@ -875,7 +875,7 @@ pub(super) fn panel(session: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
     Some(w.0)
 }
 
-pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, bytes: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design: Option<&str>, color: Option<u32>, limit_one: bool, bytes: &mut Vec<u8>) -> Option<()> {
     let mut w = Writer(std::mem::take(bytes));
     let result = (|| -> Option<()> {
         w.byte(3)?;
@@ -884,11 +884,13 @@ pub(crate) fn append_title(title: &str, size: f32, weight: Option<&str>, design:
             Some((0u16, title)), weight.map(|name| (26, name)), design.map(|name| (172, name)),
             centered.then_some((28, "center")),
         ];
-        w.count(1 + fields.iter().flatten().count() + 2 * usize::from(color.is_some()))?;
-        if let Some(tint) = color {
+        w.count(1 + fields.iter().flatten().count() + usize::from(color.is_some() || limit_one) + usize::from(color.is_some()))?;
+        if color.is_some() || limit_one {
             w.put(&27u16.to_le_bytes())?;
             w.byte(3)?;
             w.u64(1)?;
+        }
+        if let Some(tint) = color {
             w.put(&INK_KEY.to_le_bytes())?;
             w.byte(5)?;
             w.string(&format!("#{tint:08x}"))?;
