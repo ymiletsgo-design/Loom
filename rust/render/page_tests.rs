@@ -4565,3 +4565,70 @@ fn the_total_of_a_pie_rolls_to_its_new_text() {
     assert_eq!(inks(1.), [157, 157, 125, 131, 137, 91, 176]);
     assert_eq!(inks(1.25), [296, 296, 218, 229, 245, 167, 322]);
 }
+
+
+#[test]
+fn the_windowless_swiped_row_titles_match_the_native_window() {
+    use loom_render::{
+        runtime::{Grid, PageInput, Point, TimedInput, WheelPhase, Tap},
+        scene_drawing::SceneDrawing,
+        software::paint_with_text,
+    };
+    let hex = "4c4f4f4d06000f0005737769706508696e66696e69747903726f7704626c7565076c656164696e6708747261696c696e67026964057469746c650472656164045265616405636f6c6f72037265640761726368697665074172636869766503020506020708030b070800000001010200010104010100031100060b0003640d00050230000503110005048a030089000800060108010509050a06010802050c050d050e000500000000000101000300020001020000070000";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2],16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    for scale in [1_f32, 2.] {
+        for rtl in [false, true] {
+            let mut capture = Capture::open(300., 100., scale).unwrap();
+            let mut measure = DesktopMeasurer::new(scale.into());
+            let mut surface = PageSurface {
+                viewport: Size { width: 300., height: 100. },
+                grid: Grid { factor: 1., backing: scale.into() },
+                right_to_left: rtl,
+                ..Default::default()
+            };
+            let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+            let mut native = NativePage::default();
+            let initial = page.snapshot().unwrap();
+            let prepared = native.proof_scene(&initial).unwrap();
+            let initial_pixels = capture.render(prepared.revision(), Input::Runtime(prepared.frame())).unwrap().unwrap();
+            let wheel = |dx, phase| PageInput::Wheel {
+                point: Point { x: 150., y: 25. },
+                dx, dy: 0., phase, momentum: WheelPhase::None,
+                precise: true, modifiers: 0, inverted: false,
+            };
+            for i in 0..10 {
+                surface.now = (i + 1) as f64 * 0.05;
+                let inputs = [TimedInput {
+                    time: surface.now,
+                    event: wheel(if rtl { 12. } else { -12. }, if i == 0 { WheelPhase::Began } else { WheelPhase::Changed }),
+                }];
+                page.step_inputs(&[], &inputs, surface, &mut measure, |_,_,_| Tap::default()).unwrap();
+            }
+            let snapshot = page.snapshot().unwrap();
+            let scene = snapshot.display.drawing().expect("swiping must produce a scene");
+            assert!(scene.row_labels.iter().any(|row| row.size.is_some() && row.opacity > 0.), "the replay must actually reveal a visible sized title at {scale}x rtl={rtl}");
+            let prepared = native.proof_scene(&snapshot).unwrap();
+            let visible = capture.render(prepared.revision(), Input::Runtime(prepared.frame())).unwrap().unwrap();
+            assert_ne!(visible, initial_pixels, "the native swipe must visibly move the row");
+            let screen = Surface { width: 300., height: 100., scale, effects: true };
+            let bounds = Frame { x: 0., y: 0., width: 300., height: 100. };
+            let runtime = prepared.frame();
+            let drawn = SceneDrawing::new(scene, bounds, runtime.resources, snapshot.display).expect("a sized swipe title must be drawable without a window");
+            let pixels = with_glyphs(|glyphs| paint_with_text(screen, drawn.list(), drawn.frame(runtime), glyphs)).unwrap();
+            let mut total = 0u64;
+            let mut max = 0u8;
+            assert_eq!(visible.as_raw().len(), pixels.bgra().len());
+            for (rgba,bgra) in visible.as_raw().chunks_exact(4).zip(pixels.bgra().chunks_exact(4)) {
+                for (a,b) in rgba.iter().zip([bgra[2],bgra[1],bgra[0],bgra[3]]) {
+                    let distance = a.abs_diff(b);
+                    max = max.max(distance);
+                    total += u64::from(distance);
+                }
+            }
+            let mean = total as f64 / visible.as_raw().len() as f64;
+            eprintln!("swipe title scale={scale} rtl={rtl}: max={max} mean={mean:.6}");
+            assert!(max <= 32 && mean <= 1., "windowless row differs");
+        }
+    }
+}
