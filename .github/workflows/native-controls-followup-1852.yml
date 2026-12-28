@@ -1,0 +1,93 @@
+name: Eleven independent native regression comparisons
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/native-controls-followup-1852.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: 6066e9aab0679b456f86eb1aed0392de7f5a296e
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Verify the exact original native test inputs
+        run: |
+          test "$(git rev-parse HEAD)" = 6066e9aab0679b456f86eb1aed0392de7f5a296e
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/PageSectionsTests.swift)" = 0d2156cd59b943744b841bf5bc93890dcee019dd
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/WindowInputTests.swift)" = 58796e00f43d5d2a0ff9b598179573fca0d82de5
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/ScreenTimersTests.swift)" = e7892202a46decf3dcfbbb4bde85383de6bdf69a
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/ModalShotTests.swift)" = 8c544870f2f5f6181ce562007d90d99889a537f7
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/ThemeReaderTests.swift)" = 003339a79c5b59455119852444408a060763d5a2
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/ElementShotTests.swift)" = e5a4da16c83a46820a2ea949517ec124d5c454a5
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/SceneAsciiTests.swift)" = 60626aff66d109696c86d16731bd3a81dde431c4
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/CardMotionTests.swift)" = e17be4e3dacaecfb8c819e39dbeedc1f6d3157fc
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/TextInFrameTests.swift)" = 7b65f60a0b13e6fed5c0fed082bce8597845e821
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/ViewPluginStageTests.swift)" = 608a969963b9ba3888cf83d97466a4b5b778b410
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/RightToLeftOverlayTests.swift)" = 1a62c31f38443efdc8d079722bf678de4479eb31
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/RustHostedPageTests.swift)" = a77d049239fe24bb6edf7e36bb6a0160b5d6265e
+          test "$(git hash-object Devkit/desktop/Tests/LoomDesktopTests/TestSupport.swift)" = 1e07884e21805ea96c41589998a6375b05c119c3
+          bash Scripts/build-rust.sh
+      - working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: QA-only compile prerequisite reported upstream and engine witnesses
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          folder=Path("Devkit/desktop/Tests/LoomDesktopTests")
+          # #4622 comment 15:49 reports this exact import omission. QA only; no claimed product fix.
+          p=folder/"RustHostedPageTests.swift"; s=p.read_text()
+          assert "import CLoomHost" not in s and s.count("import XCTest")==1
+          assert "let first = loom_image_create(), second = loom_image_create()" in s
+          p.write_text(s.replace("import XCTest","import CLoomHost\nimport XCTest"))
+          p=folder/"TestSupport.swift"; s=p.read_text()
+          pairs=[
+            ('        screen.frame(size ?? self.size, scale: 1, time: 0)\n        return screen','        screen.frame(size ?? self.size, scale: 1, time: 0)\n        print("QA_SCREEN", String(describing: type(of: self)), "RUST", screen.drawsRustPage)\n        return screen'),
+            ('        stage = try DesktopStage(window, title: title)\n        stage.show()','        stage = try DesktopStage(window, title: title)\n        stage.show()\n        print("QA_LAYER_WINDOW", String(describing: type(of: self)), "RUST", stage.screen.drawsRustPage)'),
+            ('    XCTAssertTrue(try Desktop.run(screen, request))\n    return try Data(contentsOf: file)','    XCTAssertTrue(try Desktop.run(screen, request))\n    print("QA_CAPTURE", "RUST", screen.drawsRustPage)\n    return try Data(contentsOf: file)'),
+          ]
+          for a,b in pairs:
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          p.write_text(s)
+          PY
+          git diff --check
+          git diff -- Devkit/desktop/Tests/LoomDesktopTests
+      - name: Original Swift and Rust test classes on matching engine revision
+        working-directory: Devkit/desktop
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LANG: C.UTF-8
+          TZ: UTC
+        run: |
+          set -o pipefail
+          export LOOM_RUST_LIBRARY="$PWD/../../rust/target/release"
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          mkdir -p evidence
+          filter='PageSectionsTests|WindowInputTests|ScreenTimersTests|ModalShotTests|ThemeReaderTests|ElementShotTests|SceneAsciiTests|CardMotionTests|TextInFrameTests|ViewPluginStageTests|RightToLeftOverlayTests'
+          rc=0
+          TG_RUST_UI_PAGES=0 xvfb-run -a swift test -j 4 --filter "$filter" 2>&1 | tee evidence/swift.log || rc=1
+          TG_RUST_UI_PAGES=1 xvfb-run -a swift test -j 4 --filter "$filter" 2>&1 | tee evidence/rust.log || rc=1
+          grep -E 'QA_.*RUST|Test Case|Executed' evidence/{swift,rust}.log || true
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eleven-native-regression-evidence
+          path: Devkit/desktop/evidence
+
