@@ -1,0 +1,126 @@
+name: Rust and Swift native pixel parity for seven claimed pages
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/rust-parity-5437.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: fec885908d9267bc718a00ad92fcc990c40e7fbb
+          path: loom
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/telegram-macos
+          ref: 8acc94a68fb951027141ee36e8533ab5a6227d3f
+          path: telegram
+          persist-credentials: false
+      - uses: ./loom/.github/actions/setup-ffmpeg
+      - name: Native capture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config xvfb python3-pil
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build unchanged engine and native LoomDesktop
+        working-directory: loom
+        run: |
+          set -o pipefail
+          test "$(git rev-parse HEAD)" = fec885908d9267bc718a00ad92fcc990c40e7fbb
+          test "$(git -C ../telegram rev-parse HEAD)" = 8acc94a68fb951027141ee36e8533ab5a6227d3f
+          bash Scripts/build-rust.sh
+          cd Devkit/gpui
+          cargo rustc --release --locked --lib --crate-type cdylib --features capture
+          cd ../desktop
+          export LOOM_RUST_LIBRARY="$PWD/../../rust/target/release"
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          swift build -c release --product LoomDesktop
+          swift build -c release --show-bin-path > "$RUNNER_TEMP/desktop-bin"
+      - name: Fresh process captures using the official fixture discovery and assets
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LANG: C.UTF-8
+          TZ: UTC
+        run: |
+          mkdir -p evidence
+          git -C loom rev-parse HEAD > evidence/loom-revision.txt
+          git -C telegram rev-parse HEAD > evidence/telegram-revision.txt
+          export LD_LIBRARY_PATH="$PWD/loom/Devkit/gpui/target/release:${LD_LIBRARY_PATH:-}"
+          export LOOM_HOST_LIBRARY="$PWD/loom/Devkit/gpui/target/release"
+          export LOOM_RUST_LIBRARY="$PWD/loom/rust/target/release"
+          export LOOM_DESKTOP="$(cat "$RUNNER_TEMP/desktop-bin")/LoomDesktop"
+          xvfb-run -a -s '-screen 0 1600x1200x24 -dpi 96' /usr/bin/python3 -B - <<'PY'
+          import importlib.util, json, os, pathlib, subprocess, traceback
+          from PIL import Image, ImageChops
+          root=pathlib.Path("telegram").resolve()
+          evidence=pathlib.Path("evidence").resolve()
+          spec=importlib.util.spec_from_file_location("parity", "loom/Devkit/desktop/Tests/parity/check.py")
+          parity=importlib.util.module_from_spec(spec); spec.loader.exec_module(parity)
+          files=parity.documents(root)
+          work=evidence / "inputs"; work.mkdir()
+          shared=parity.inputs(root, work)
+          binary=os.environ["LOOM_DESKTOP"]
+          help_result=subprocess.run([binary, "--help"],text=True,capture_output=True,timeout=60)
+          help_text=help_result.stdout+help_result.stderr
+          (evidence/"desktop-help.txt").write_text(help_text)
+          scale=["--scale","1"] if "--scale" in help_text else []
+          names=["plugin.composer.embedded","stars.gift.craft.info","app.time_range_picker","settings.aitools","alerts.toast","main.update","ai.task"]
+          arena=(root/"tools/arena/screens.txt").read_text().split()
+          report=[]
+          for name in names:
+              variants=[name]+[v for v in arena if v.startswith(name+"@")]
+              for variant in variants:
+                  screen, _, scenario=variant.partition("@")
+                  for theme in ("Day","Night"):
+                      item={"screen":variant,"theme":theme}
+                      report.append(item)
+                      base=evidence/(variant+"."+theme)
+                      try:
+                          file=files[screen]
+                          theme_file=str(root/"tools/loom/theme/themes.json")+":"+theme
+                          for engine in ("rust","swift"):
+                              env=dict(os.environ); env.pop("TG_RUST_UI_PAGES",None)
+                              if engine=="swift": env["TG_RUST_UI_PAGES"]="0"
+                              out=base.with_name(base.name+"."+engine+".png")
+                              tree=base.with_name(base.name+"."+engine+".json")
+                              cmd=[binary,str(file),*shared,*(["--scenario",scenario] if scenario else []),"--theme",theme_file,"--fixture",*scale,"--shot",str(out),"--tree",str(tree)]
+                              done=subprocess.run(cmd,env=env,text=True,capture_output=True,timeout=120)
+                              base.with_name(base.name+"."+engine+".log").write_text(json.dumps(cmd)+"\n"+done.stdout+"\n"+done.stderr)
+                              if done.returncode or not out.is_file(): raise RuntimeError(f"{engine} exited {done.returncode}")
+                          a=Image.open(base.with_name(base.name+".rust.png")).convert("RGBA")
+                          b=Image.open(base.with_name(base.name+".swift.png")).convert("RGBA")
+                          item.update(rust_size=a.size,swift_size=b.size)
+                          if a.size!=b.size: raise RuntimeError("size mismatch")
+                          d=ImageChops.difference(a,b)
+                          channels=d.split()
+                          mask=channels[0]
+                          for c in channels[1:]: mask=ImageChops.lighter(mask,c)
+                          item.update(diff_pixels=sum(mask.histogram()[1:]),bbox=mask.getbbox(),max_delta=mask.getextrema()[1],pixel_exact=a.tobytes()==b.tobytes())
+                          mask.save(base.with_name(base.name+".diff.png"))
+                      except Exception as exc:
+                          item["error"]=str(exc)
+                          traceback.print_exc()
+                      print(item,flush=True)
+                      (evidence/"report.json").write_text(json.dumps(report,indent=2))
+          if any("error" in row for row in report): raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-parity-5437-native-pictures
+          path: |
+            evidence/*.png
+            evidence/*.json
+            evidence/*.log
+            evidence/*.txt
