@@ -8129,6 +8129,96 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: {paused}) {{
 }
 
 #[test]
+fn hosted_simple_and_physics_scenes_keep_bodies_and_advance_pixels() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::{
+        model::Value,
+        page::{Page, Surface},
+        session::Input,
+    };
+    let body_y = |page: &Page<'_>, name: &str| {
+        page.snapshot()
+            .unwrap()
+            .session
+            .scene_call("g3d.body", &[Input::Text(name)], false, |vals, v| {
+                let Value::Record(r) = v else { return None };
+                let (keys, fields) = vals.record(r).ok()?;
+                let pos = keys
+                    .iter()
+                    .zip(fields)
+                    .find(|(k, _)| vals.string(**k).ok() == Some("position"))?
+                    .1;
+                let Value::List(range) = pos else { return None };
+                vals.double(vals.list(*range).ok()?[1])
+            })
+            .ok()
+            .flatten()
+    };
+    let render_static = |content: &str, width: f64, height: f64| {
+        let bytes = compiled(&format!(
+            "import g3d\non tick(dt) {{ let _ = g3d.body(\"crate\") }}\nScene3D(camera: .ortho(size: 4, position: [0, 0, 10]), background: \"#ffffff\", shadows: false, paused: true) {{ {content} }}.frame(width: 120, height: 100)"
+        ));
+        let surface = Surface { viewport: Size { width, height }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let mut pictures = ScenePictures::default();
+        let snap = page.snapshot().unwrap();
+        pictures.prepare_frame(&snap, 1., true).unwrap();
+        let image = &pictures.images()[0];
+        let hit = snap
+            .session
+            .scene_pointer([width * 0.5, height * 0.5], 0)
+            .and_then(|_| snap.session.scene_pointer([width * 0.5, height * 0.5], 2));
+        (image.width, image.height, image.pixels.to_vec(), hit, body_y(&page, "crate"))
+    };
+    let (_, _, empty, _, _) = render_static("", 180., 130.);
+    let (pw, ph, plain_180, _, plain_body) = render_static("Mesh(.box).size(2)", 180., 130.);
+    let (pw2, ph2, plain_260, _, _) = render_static("Mesh(.box).size(2)", 260., 200.);
+    let (_, _, static_phys, static_hit, static_y) =
+        render_static("Mesh(.box).size(2).body3d(.static).id(\"crate\")", 180., 130.);
+    assert_eq!([pw, ph], [180, 130]);
+    assert_eq!([pw2, ph2], [260, 200]);
+    assert_ne!(plain_180, empty);
+    assert_eq!(static_phys, plain_180);
+    assert!(plain_body.is_none());
+    assert!(static_y.is_some());
+    assert_eq!(static_hit.as_ref().map(|h| h.0.as_str()), Some("crate"));
+    let falling = compiled(
+        r##"
+import g3d
+on tick(dt) { let _ = g3d.body("ball") }
+Scene3D(camera: .ortho(size: 6, position: [0, 2, 10], target: [0, 2, 0]), background: "#141824", shadows: false) {
+    Mesh(.plane).size([10, 1, 10]).color("#3b445e").body3d(.static).id("floor")
+    Mesh(.sphere).size(1).position([0, 4, 0]).color("#e5484d").body3d(.dynamic).id("ball")
+}.frame(width: 120, height: 120)
+"##,
+    );
+    let surface = Surface { viewport: Size { width: 120., height: 120. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&falling, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut pictures = ScenePictures::default();
+    let snap0 = page.snapshot().unwrap();
+    pictures.prepare_frame(&snap0, 1., true).unwrap();
+    let pixels0 = pictures.images()[0].pixels.to_vec();
+    assert!(page.motion_schedule().0);
+    let y0 = body_y(&page, "ball").unwrap();
+    assert!((y0 - 4.0).abs() < 0.05);
+    let (mut y_mid, mut pixels_mid) = (y0, Vec::new());
+    for step in 1..=30 {
+        let snap = page.step(&[], &[], Surface { now: step as f64 / 60., ..surface }, &mut Room).unwrap();
+        pictures.prepare_frame(&snap, 1., true).unwrap();
+        if step == 15 {
+            y_mid = body_y(&page, "ball").unwrap();
+            pixels_mid = pictures.images()[0].pixels.to_vec();
+        }
+    }
+    let y_end = body_y(&page, "ball").unwrap();
+    let pixels_end = pictures.images()[0].pixels.to_vec();
+    assert!(y_mid < y0 - 0.1);
+    assert!(y_end < y_mid - 0.3);
+    assert_ne!(pixels_mid, pixels0);
+    assert_ne!(pixels_end, pixels_mid);
+}
+
+#[test]
 fn a_leaving_element_keeps_the_motion_that_was_under_way() {
     use loom_runtime::{
         display::{Slid, Step},
