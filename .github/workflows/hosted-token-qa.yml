@@ -1,0 +1,44 @@
+name: Hosted TokenField native regression
+on:
+  push:
+    branches: [qa/hosted-token-field-4622]
+    paths:
+      - '.github/workflows/hosted-token-qa.yml'
+      - 'Devkit/desktop/Tests/LoomDesktopTests/RustHostedTokenFieldTests.swift'
+      - 'Sources/LoomUI/Renderer/**'
+      - 'rust/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+          curl --fail --silent --show-error --location --compressed https://www.swift.org/keys/all-keys.asc | gpg --batch --import -
+      - uses: swift-actions/setup-swift@v3
+        with:
+          swift-version: '6.2.3'
+      - name: Build native capture library
+        working-directory: Devkit/gpui
+        run: cargo rustc --release --locked --lib --crate-type cdylib --features capture
+      - name: Actual hosted desktop regression
+        working-directory: Devkit/desktop
+        env:
+          LOOM_HOST_EFFECTS: '0'
+        run: |
+          set -o pipefail
+          export LOOM_HOST_LIBRARY="$PWD/../gpui/target/release"
+          export LD_LIBRARY_PATH="$LOOM_HOST_LIBRARY:${LD_LIBRARY_PATH:-}"
+          xvfb-run -a swift test --filter RustHostedTokenFieldTests 2>&1 | tee hosted-token-tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-token-tests
+          path: Devkit/desktop/hosted-token-tests.log
