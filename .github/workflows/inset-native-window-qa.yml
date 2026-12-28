@@ -1,0 +1,32 @@
+name: Native window inset shadow parity
+on:
+  push:
+    branches: [qa-inset-shadow-4622]
+    paths:
+      - '.github/workflows/inset-native-window-qa.yml'
+      - 'rust/render/gpui_tests.rs'
+      - 'rust/render/src/software/shadow.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Actual GPUI native capture comparison
+        working-directory: Devkit/gpui
+        run: |
+          set -o pipefail
+          xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture the_windowless_inset_shadow_agrees_with_the_native_window -- --nocapture 2>&1 | tee inset-native-window.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-window-inset-log
+          path: Devkit/gpui/inset-native-window.log
