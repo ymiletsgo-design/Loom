@@ -1,0 +1,102 @@
+name: Row title candidate R5 exact glyph placement integration
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/row-title-candidate-r5.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: fec885908d9267bc718a00ad92fcc990c40e7fbb
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Add only the regression to the exact latest upstream tests
+        run: |
+          test "$(git rev-parse HEAD)" = fec885908d9267bc718a00ad92fcc990c40e7fbb
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          test=gzip.decompress(base64.b64decode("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"))
+          assert hashlib.sha256(test).hexdigest()=="9cce830d791974e35d8f5cc422410b1e5fb0308dcda7b8dda59b596f4da712c4"
+          p=pathlib.Path("rust/render/page_tests.rs")
+          old=p.read_bytes()
+          assert b"the_windowless_swiped_row_titles_match_the_native_window" not in old
+          assert b"Press { point: point(0), clicks: 1," in old
+          p.write_bytes(old+b"\n"+test)
+          PYCODE
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          patch=gzip.decompress(base64.b64decode("H4sIAAAAAAACA5WQTU7DMBCF9znFrFCiOE7VDZAIkQVcgG1VRa4zaa24seVxSgri7rgJSG2BBV5Y86P3vafJsgxE/oSHTvl8aweVk5N5g9R5Y3PyYos5mTbs9NHuiDuK0jSFzf8kVQXZ/ZLdQhr+O6iqCM7fx2Wr0cN+8GCFE3uCh7lAj47i1vS+Vg2DCT5VpN6QQSs0YVJekmYCJyk01q2Q3riAm9oyyq49VyOD43ry61HXZI2PjVNb1TNYLXgJyzWbxcEnvVbHs5zBQTglep8EkMfRF0WDByXxkncW+g/md/ZhY9UY4nxh+Ri4X3X5826q78J+Ok58czqiFHIXLGYaA2m0cQk3XW1c/OyccUXxgmQGJzF5/AX4qhq/C8gA5lYLifwUnU9jvgBBMJwGV0rVngkU1bi3/hgn8B59AsDCV4xxAgAA"))
+          assert hashlib.sha256(patch).hexdigest()=="105e4a9fdf776995e10b79b1c73656ee27f9e4e23763936156fe2438b43c970f"
+          pathlib.Path("glyph-placement.patch").write_bytes(patch)
+          PYCODE
+          python3 -B - <<'PYCODE'
+          import pathlib,hashlib
+          path=pathlib.Path('Devkit/gpui/src/desktop/stage/soft/glyphs.rs')
+          src=path.read_text()
+          old='let [x, y] = panel_spot(origin, [0.; 2], scale);'
+          new='let ([x, y], variant) = text::device_spot(origin, size, false, scale);\n            params.subpixel_variant.x = variant;'
+          print('glyphs input sha256',hashlib.sha256(path.read_bytes()).hexdigest())
+          print('occurrences',src.count(old),src.count(new))
+          assert src.count(old)==1, '\n'.join(line for line in src.splitlines() if 'spot(' in line or 'subpixel_variant' in line)
+          path.write_text(src.replace(old,new))
+          PYCODE
+          git diff --check
+          git diff --stat
+      - name: Apply exact product patch and check every scene mask regression
+        run: |
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          patch=gzip.decompress(base64.b64decode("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"))
+          assert hashlib.sha256(patch).hexdigest()=="ce74224dbc0a8714a2c89fdcb19dc8d70145c557abc64155f0a596308bfff661"
+          pathlib.Path("row-title.patch").write_bytes(patch)
+          PYCODE
+          git apply --check row-title.patch
+          git apply row-title.patch
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          patch=gzip.decompress(base64.b64decode("H4sIAAAAAAACA5WQTU7DMBCF9znFrFCiOE7VDZAIkQVcgG1VRa4zaa24seVxSgri7rgJSG2BBV5Y86P3vafJsgxE/oSHTvl8aweVk5N5g9R5Y3PyYos5mTbs9NHuiDuK0jSFzf8kVQXZ/ZLdQhr+O6iqCM7fx2Wr0cN+8GCFE3uCh7lAj47i1vS+Vg2DCT5VpN6QQSs0YVJekmYCJyk01q2Q3riAm9oyyq49VyOD43ry61HXZI2PjVNb1TNYLXgJyzWbxcEnvVbHs5zBQTglep8EkMfRF0WDByXxkncW+g/md/ZhY9UY4nxh+Ri4X3X5826q78J+Ok58czqiFHIXLGYaA2m0cQk3XW1c/OyccUXxgmQGJzF5/AX4qhq/C8gA5lYLifwUnU9jvgBBMJwGV0rVngkU1bi3/hgn8B59AsDCV4xxAgAA"))
+          assert hashlib.sha256(patch).hexdigest()=="105e4a9fdf776995e10b79b1c73656ee27f9e4e23763936156fe2438b43c970f"
+          pathlib.Path("glyph-placement.patch").write_bytes(patch)
+          PYCODE
+          python3 -B - <<'PYCODE'
+          import pathlib,hashlib
+          path=pathlib.Path('Devkit/gpui/src/desktop/stage/soft/glyphs.rs')
+          src=path.read_text()
+          old='let [x, y] = panel_spot(origin, [0.; 2], scale);'
+          new='let ([x, y], variant) = text::device_spot(origin, size, false, scale);\n            params.subpixel_variant.x = variant;'
+          print('glyphs input sha256',hashlib.sha256(path.read_bytes()).hexdigest())
+          print('occurrences',src.count(old),src.count(new))
+          assert src.count(old)==1, '\n'.join(line for line in src.splitlines() if 'spot(' in line or 'subpixel_variant' in line)
+          path.write_text(src.replace(old,new))
+          PYCODE
+          git diff --check
+          git diff --stat
+          cargo test --release --locked --manifest-path rust/Cargo.toml -p loom-render --test scene_masks
+      - name: Actual GPUI native capture comparison
+        working-directory: Devkit/gpui
+        run: |
+          set -o pipefail
+          export LOOM_ROW_TITLE_EVIDENCE="$RUNNER_TEMP/row-title-evidence"
+          xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture the_windowless_swiped_row_titles_match_the_native_window -- --nocapture 2>&1 | tee swipe-title-native.log
+      - name: Existing windowless text regression
+        if: always()
+        working-directory: Devkit/gpui
+        run: xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture software_letters_use_the_prepared_page_without_a_window -- --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-window-swipe-title-R5-evidence
+          path: |
+            Devkit/gpui/swipe-title-native.log
+            ${{ runner.temp }}/row-title-evidence
