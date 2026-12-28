@@ -1,0 +1,24 @@
+name: Windowless projection QA
+on:
+  push:
+    branches: [qa/windowless-projection-4622]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run software renderer projection regression
+        working-directory: rust
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p loom-render --test scene_projection -- --nocapture 2>&1 | tee /tmp/projection-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: projection-test-log
+          path: /tmp/projection-test.log
