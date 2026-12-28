@@ -1,0 +1,122 @@
+name: Loom 4312 Mac baseline profiling (QA only)
+on:
+  push:
+    branches: [qa/loom-tray-modify-3576-native-r4]
+    paths: ['.github/workflows/hostcost-4312-mac-qa.yml']
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Record actual runner and fetch the exact official sources
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD~1)" = c8993e665f3f018cb5208c61865c72c12ddb22b4
+          evidence="$GITHUB_WORKSPACE/hostcost-evidence"
+          mkdir "$evidence"
+          sw_vers | tee "$evidence/system.txt"
+          uname -m | tee -a "$evidence/system.txt"
+          sysctl -n hw.model hw.ncpu hw.memsize | tee -a "$evidence/system.txt"
+          sudo xcode-select --switch /Applications/Xcode_26.2.app
+          swift --version | tee -a "$evidence/system.txt"
+          rustc --version | tee -a "$evidence/system.txt"
+          xcodebuild -version | tee -a "$evidence/system.txt"
+          cd "$RUNNER_TEMP"
+          git init Loom
+          git -C Loom remote add origin https://github.com/TelegramMessenger/Loom.git
+          git -C Loom fetch --no-tags --depth=1 origin f0a3c85c164ff38917ae6817cc2b88c70731ea52
+          git -C Loom checkout --detach FETCH_HEAD
+          test "$(git -C Loom rev-parse HEAD)" = f0a3c85c164ff38917ae6817cc2b88c70731ea52
+          test -z "$(git -C Loom status --porcelain)"
+          git -C Loom rev-parse HEAD | tee "$evidence/loom-pin.txt"
+          xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
+          mkdir hostcost
+          curl --fail --silent --show-error --retry 2 --max-time 60 https://api.github.com/repos/TelegramMessenger/Loom/issues/comments/8116907462 -o "$RUNNER_TEMP/hostcost-official-comment.json"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import hashlib,json,pathlib,re,sys
+          root=pathlib.Path(sys.argv[1]); comment=json.loads((root/'hostcost-official-comment.json').read_text())
+          assert comment['id']==8116907462
+          expected={
+            'Package.swift':'7595bb7a2a5f8893726e3184cd3cb2cd746e330da1da8efa9e8384b6aeecd0d4',
+            'Sources/hostcost/HostContent.swift':'4a1f6eef15b908bbeb953d0a3ab053c4e7324698c5bb51327cc75741925eced0',
+            'Sources/hostcost/main.swift':'3f3f450895d1e642822aab409e913ae2797fc38b9f925f466354dfd8422063fc',
+            'Sources/hostcost/Stage.swift':'c30d2fc8a513e7285043a86e89f941dc543237b762faff7ba8b5c3bb87c7050f',
+            'Sources/CCount/count.c':'931e384c4f20c50ea285d24c93ae46440b581670c0983210ebad2a47c86aa1c5',
+            'Sources/CCount/include/CCount.h':'18684b1abd42eac43fe982e0e6d89dd019647df77555bd4d2c5368371b35cc0c'
+          }
+          pattern=r'<summary><code>([^<]+)</code></summary>\n\n```[^\n]*\n([\s\S]*?)\n```\n</details>'
+          files=dict(re.findall(pattern,comment['body']))
+          assert files.keys()==expected.keys(),files.keys()
+          for name,body in files.items():
+            data=(body.rstrip()+'\n').encode()
+            assert hashlib.sha256(data).hexdigest()==expected[name],name
+            dest=root/'hostcost'/name; dest.parent.mkdir(parents=True,exist_ok=True); dest.write_bytes(data)
+          print('Pinned official hostcost files: all six SHA256 verified.')
+          PY
+      - name: Build original hostcost tool against the exact release engines
+        run: |
+          set -euxo pipefail
+          evidence="$GITHUB_WORKSPACE/hostcost-evidence"
+          cd "$RUNNER_TEMP/Loom"
+          cargo build --release -p loom-bridge --locked --manifest-path rust/Cargo.toml > "$evidence/rust-build.log" 2>&1 || { tail -100 "$evidence/rust-build.log"; exit 1; }
+          cd "$RUNNER_TEMP/hostcost"
+          swift build -c release -Xswiftc -DDEBUG -Xcc -DDEBUG=1 > "$evidence/swift-build.log" 2>&1 || { tail -100 "$evidence/swift-build.log"; exit 1; }
+          test -x .build/release/hostcost
+          shasum -a 256 .build/release/hostcost | tee "$evidence/tool.sha256"
+      - name: Run alternating actual Swift and Rust scroll frames (500 frames each)
+        run: |
+          set -euxo pipefail
+          evidence="$GITHUB_WORKSPACE/hostcost-evidence"
+          cd "$RUNNER_TEMP/hostcost"
+          for scenario in chatlist-live chat-fling-live; do
+            for round in 1 2 3; do
+              for mode in plainsplit plain; do
+                if test "$round" = 2; then order='rust swift'; else order='swift rust'; fi
+                for engine in $order; do
+                  if test "$engine" = rust; then
+                    TG_RUST_UI=1 TG_ISOLATED_PROFILE=bench TG_RUST_UI_TIMES="$evidence/$scenario-$round-$mode-rust-engine.tsv" .build/release/hostcost "$scenario" 500 "$mode" | tee "$evidence/$scenario-$round-$mode-rust.log"
+                  else
+                    TG_RUST_UI=0 .build/release/hostcost "$scenario" 500 "$mode" | tee "$evidence/$scenario-$round-$mode-swift.log"
+                  fi
+                done
+              done
+            done
+          done
+          python3 - "$evidence" <<'PY'
+          import pathlib,re,statistics,sys
+          p=pathlib.Path(sys.argv[1]); collected={}
+          for scenario in ['chatlist-live','chat-fling-live']:
+            for round in range(1,4):
+              for engine in ['swift','rust']:
+                for mode in ['plainsplit','plain']:
+                  s=(p/f'{scenario}-{round}-{mode}-{engine}.log').read_text()
+                  assert f'rust={int(engine=="rust")}' in s,(scenario,round,mode,engine)
+                  if mode=='plainsplit':
+                    m=re.search(r'split rows change \| frames (\d+) \| Minstr ([\d.]+) \| mean ([\d.]+) \| allocs (\d+) \| KB (\d+)',s)
+                    assert m and int(m[1])>0,(scenario,round,engine,s)
+                    print(scenario,round,engine,'rows',m.groups())
+                    collected.setdefault((scenario,engine),[]).append(tuple(map(float,m.groups())))
+          for key,rows in collected.items():print(key,'median frames/instructions/ms/allocations/KB:',*[statistics.median(c) for c in zip(*rows)])
+          PY
+      - name: Record allocation profiles for the two Rust scenarios
+        if: ${{ !cancelled() }}
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/hostcost"
+          test -x .build/release/hostcost
+          evidence="$GITHUB_WORKSPACE/hostcost-evidence"
+          for scenario in chatlist-live chat-fling-live; do
+            TG_RUST_UI=1 TG_ISOLATED_PROFILE=bench HC_STACKS="$evidence/$scenario-rust-allocation-stacks.tsv" .build/release/hostcost "$scenario" 500 plainsplit | tee "$evidence/$scenario-rust-profile.log"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hostcost-4312-mac-baseline
+          path: hostcost-evidence/**
+          retention-days: 7
