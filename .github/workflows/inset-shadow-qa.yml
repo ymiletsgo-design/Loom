@@ -1,0 +1,20 @@
+name: Inset shadow QA
+on:
+  push:
+    branches: [qa-inset-shadow-4622]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run existing and new painter tests
+        working-directory: rust
+        run: cargo test --locked -p loom-render --test software --test scene_inset_shadow -- --nocapture
