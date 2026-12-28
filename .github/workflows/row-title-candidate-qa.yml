@@ -1,0 +1,61 @@
+name: Candidate swiped row title shared text and native capture
+on:
+  push:
+    branches: [qa-swiped-row-titles-4622]
+    paths: ['.github/workflows/row-title-candidate-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: TelegramMessenger/Loom
+          ref: fec885908d9267bc718a00ad92fcc990c40e7fbb
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Add only the regression to the exact latest upstream tests
+        run: |
+          test "$(git rev-parse HEAD)" = fec885908d9267bc718a00ad92fcc990c40e7fbb
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          test=gzip.decompress(base64.b64decode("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"))
+          assert hashlib.sha256(test).hexdigest()=="ed58e7ad18e93cc15ddf9d911186fa4738e12649c948cc77c520efedbaca8e44"
+          p=pathlib.Path("rust/render/page_tests.rs")
+          old=p.read_bytes()
+          assert b"the_windowless_swiped_row_titles_match_the_native_window" not in old
+          assert b"Press { point: point(0), clicks: 1," in old
+          p.write_bytes(old+b"\n"+test)
+          PYCODE
+          git diff --check
+          git diff --stat
+      - name: Apply exact product patch and check every scene mask regression
+        run: |
+          python3 -B - <<'PYCODE'
+          import base64,gzip,pathlib,hashlib
+          patch=gzip.decompress(base64.b64decode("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"))
+          assert hashlib.sha256(patch).hexdigest()=="ce74224dbc0a8714a2c89fdcb19dc8d70145c557abc64155f0a596308bfff661"
+          pathlib.Path("row-title.patch").write_bytes(patch)
+          PYCODE
+          git apply --check row-title.patch
+          git apply row-title.patch
+          git diff --check
+          git diff --stat
+          cargo test --release --locked --manifest-path rust/Cargo.toml -p loom-render --test scene_masks
+      - name: Actual GPUI native capture comparison
+        working-directory: Devkit/gpui
+        run: |
+          set -o pipefail
+          xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture the_windowless_swiped_row_titles_match_the_native_window -- --nocapture 2>&1 | tee swipe-title-native.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-window-swipe-title-log
+          path: Devkit/gpui/swipe-title-native.log
