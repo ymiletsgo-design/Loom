@@ -1,4 +1,4 @@
-name: Hosted TokenField native regression
+name: Hosted TokenField native candidate R1
 on:
   push:
     branches: [qa/hosted-token-field-4622]
@@ -7,6 +7,7 @@ on:
       - 'Devkit/desktop/Tests/LoomDesktopTests/RustHostedTokenFieldTests.swift'
       - 'Sources/LoomUI/Renderer/**'
       - 'rust/**'
+      - 'hosted-token-R1.patch'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +17,12 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+      - name: Apply exact reviewed R1 candidate in this checkout only
+        run: |
+          echo "4eccf8fc9aa962a213c0e32a1503d3b14daeec493b094e9d97108b4e7f918e68  hosted-token-R1.patch" | sha256sum --check
+          git apply --check hosted-token-R1.patch
+          git apply hosted-token-R1.patch
+          git diff --check
       - uses: ./.github/actions/setup-ffmpeg
       - name: Install native GPUI dependencies
         run: |
