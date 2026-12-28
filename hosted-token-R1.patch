@@ -1,0 +1,332 @@
+diff --git a/Sources/LoomUI/Renderer/RustHostedPage.swift b/Sources/LoomUI/Renderer/RustHostedPage.swift
+index 01674a0..05b51e6 100644
+--- a/Sources/LoomUI/Renderer/RustHostedPage.swift
++++ b/Sources/LoomUI/Renderer/RustHostedPage.swift
+@@ -12,6 +12,7 @@ final class RustHostedPage {
+     private struct Surface: Equatable { let size: CGSize, scale: Double, flags: Int }
+     struct RowRules: Equatable { var fades = false, backdrop: String? }
+     private(set) var now = 0.0
++    private var tokenPress = false, hasTokenFields = false
+     private let swipes: RowSwipes
+     private(set) var usesSwipes = false, holdsSwipes = true
+     private(set) var isSwiping = false
+@@ -64,6 +65,7 @@ final class RustHostedPage {
+         for node in document.nodes {
+             switch node.kind {
+             case .textField where RustHostedPage.typesInto(node) && !["key", "fieldKey", "paste"].contains(where: runtime.hasHandler): break
++            case .tokenField where RustHostedPage.typesInto(node) && !["key", "fieldKey", "paste"].contains(where: runtime.hasHandler): break
+             case .textField, .searchField, .tokenField, .timePicker, .codeField, .keyEntry: return "field"
+             case .scene3D: return "game or 3D scene"
+             case .media: return "media"
+@@ -136,16 +138,56 @@ final class RustHostedPage {
+         return data
+     }
+ 
+-    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??) {
+-        guard let data = send(events, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil) }
++    func tokenFieldPlace(at p: CGPoint) -> Int? {
++        guard hasTokenFields, var hit = observe([.string("fieldAt"), .int(Int(NodeKind.tokenField.rawValue)), .double(Double(p.x)), .double(Double(p.y))]),
++              let identity = hit.integer(8), var order = observe([.string("fieldOrder")]) else { return nil }
++        var index = 0
++        while let id = order.integer(8) {
++            if id == identity { return index }
++            index += 1
++        }
++        return nil
++    }
++
++    var tokenHasFocus: Bool { hasTokenFields && observe([.string("tokenFocus")])?.firstFlag == true }
++
++    func takeTokenCalls() {
++        guard var reader = observe([.string("tokenCalls")]), let count = reader.count(), count <= 32 else { return }
++        var calls: [(Int, Int32, Value)] = []
++        for _ in 0..<count {
++            guard let identity = reader.integer(8), let node = reader.integer(4), let flag = reader.byte(), flag <= 1 else { return }
++            let argument: Value
++            if flag == 1 {
++                guard let id = reader.integer(8) else { return }
++                argument = .int(Int(truncatingIfNeeded: id))
++            } else { argument = .null }
++            calls.append((Int(truncatingIfNeeded: identity), Int32(truncatingIfNeeded: node), argument))
++        }
++        for (identity, node, argument) in calls {
++            guard let e = pairs(node, with: { $0.first { $0.id == identity }?.locals }).first(where: { $0.id == identity })?.element,
++                  e.kind == .tokenField, let action = e.style.onRemove else { continue }
++            runtime?.perform(action: action, on: e, arguments: [argument], directInput: true)
++        }
++    }
++
++    func point(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> (redraws: Bool, cursor: UInt32??, token: Bool) {
++        let kind = events.first?.first
++        let pressesToken = kind == .int(0) && tokenFieldPlace(at: p) != nil
++        var routed = events
++        if tokenPress, kind == .int(1), routed.first?.count == 5 { routed[0][4] = .bool(false) }
++        guard let data = send(routed, at: p, modifiers: modifiers), data.count >= 9 else { return (false, nil, false) }
++        if kind == .int(0) { tokenPress = pressesToken && data[4] != 0 }
++        let ownsToken = tokenPress
++        if kind == .int(1) || kind == .int(7) { tokenPress = false }
+         let number = { (start: Int) in (0..<4).reduce(UInt32(0)) { $0 | UInt32(data[start + $1]) << (8 * $1) } }
+         let looks = Int(number(5))
++        guard looks <= (data.count - 9) / 5 else { return (false, nil, ownsToken) }
+         var cursor: UInt32??
+         for start in stride(from: 9, to: 9 + 5 * looks, by: 5) where data[start] == 4 {
+             let kind = number(start + 1)
+             cursor = .some(kind == .max ? nil : kind)
+         }
+-        return (data.count > 9 + 5 * looks, cursor)
++        return (data.count > 9 + 5 * looks, cursor, ownsToken)
+     }
+ 
+     private func places(_ runtime: LoomRuntime) -> [(element: Element, place: LoomRustPlace)] {
+@@ -300,6 +342,8 @@ final class RustHostedPage {
+ 
+     private func open(_ runtime: LoomRuntime, _ palette: Palette, _ trust: LoomTrust, _ surface: Surface) -> Bool {
+         page = nil
++        tokenPress = false
++        hasTokenFields = runtime.document.nodes.contains { $0.kind == .tokenField }
+         (pins, pinShifts, pinEntriesRead) = ([:], [:], nil)
+         reason = nil
+         self.surface = surface
+diff --git a/Sources/LoomUI/Renderer/RustKeys.swift b/Sources/LoomUI/Renderer/RustKeys.swift
+index 2c70bff..47f84fd 100644
+--- a/Sources/LoomUI/Renderer/RustKeys.swift
++++ b/Sources/LoomUI/Renderer/RustKeys.swift
+@@ -48,16 +48,22 @@ extension Screen {
+ 
+     func pressRustField(_ p: CGPoint, clicks: Int, modifiers: UInt32) -> Bool {
+         guard Self.rustKeys else { return false }
++        let token = drawsRustPage ? hostedPage?.tokenFieldPlace(at: p) : nil
+         let field = drawsRustPage && hostedPage != nil ? hit(p) { $0.kind == .textField && !$0.style.disabled }?.element : nil
+-        if let typist = Self.rustTypist, typist !== self || field == nil {
++        if let typist = Self.rustTypist, typist !== self || field == nil && token == nil {
+             typist.sendRust([[.int(16), .int(-1)]])
+             Self.leaveRustField()
+         }
++        if let token {
++            Self.rustTypingScreen = self
++            sendRust([[.int(16), .int(token), .double(Double(p.x)), .double(Double(p.y)), .int(clicks), .bool(modifiers & 1 != 0)]])
++            return true
++        }
+         guard let field else { return false }
+         var index = 0
+         func find(_ e: Element) -> Bool {
+             if e === field { return true }
+-            if e.kind == .textField { index += 1 }
++            if e.kind == .textField || e.kind == .tokenField { index += 1 }
+             return e.children.contains(where: find)
+         }
+         guard find(runtime.root) else { return false }
+@@ -75,6 +81,15 @@ extension Screen {
+     func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?) {
+         if !Self.composesInRust, window?() == true { return }
+         if name == "tab" { return sendRust([[.int(5), .bool(modifiers & 1 == 0)]]) }
++        if let hostedPage, hostedPage.tokenHasFocus, !Self.composesInRust, modifiers & (2 | 4 | 16) == 0,
++           modifiers & 1 == 0 || name == "backspace" || name == "enter",
++           ["left", "right", "backspace", "enter"].contains(name),
++           let data = hostedPage.send([[.int(4), .string(name)]], at: .zero, modifiers: modifiers), data.count >= 5, data[4] != 0 {
++            hostedPage.takeTokenCalls()
++            publishRustField()
++            if name == "enter" { returned?() }
++            return redraw()
++        }
+         guard let code = Self.rustKeyCodes[name] else { return }
+         var flags = 0
+         if modifiers & 1 != 0 { flags |= 1 << 17 }
+diff --git a/Sources/LoomUI/Renderer/Screen.swift b/Sources/LoomUI/Renderer/Screen.swift
+index 4805773..3719f12 100644
+--- a/Sources/LoomUI/Renderer/Screen.swift
++++ b/Sources/LoomUI/Renderer/Screen.swift
+@@ -121,20 +121,30 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+         return true
+     }
+ 
+-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {
+-        guard drawsRustPage, !swipePress, let hostedPage else { return }
++    @discardableResult
++    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool {
++        guard drawsRustPage, !swipePress, let hostedPage else { return false }
+         let answer = hostedPage.point(events, at: p, modifiers: modifiers)
+         if answer.redraws { redraw() }
+-        guard let cursor = answer.cursor, !hearsSwiftPointer else { return }
+-        shownCursor = .some(cursor)
+-        RenderWindows.current.show(cursor: pointerCursorKind)
++        if answer.token, events.first?.first == .int(1) {
++            wakeHostedPage()
++            hostedPage.takeTokenCalls()
++            if hostedPage.tokenHasFocus {
++                Self.rustTypingScreen = self
++                publishRustField()
++            }
++        }
++        if let cursor = answer.cursor, !hearsSwiftPointer {
++            shownCursor = .some(cursor)
++            RenderWindows.current.show(cursor: pointerCursorKind)
++        }
++        return answer.token
+     }
+ 
+     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool {
+         let x = Value.double(Double(p.x)), y = Value.double(Double(p.y))
+         if held {
+-            hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(6), x, y, .double(Double(dragThreshold))]], at: p, modifiers: modifiers)
+-            return false
++            return hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(6), x, y, .double(Double(dragThreshold))]], at: p, modifiers: modifiers)
+         }
+         hostedPointer([[.int(2), x, y, .null, .bool(false)], [.int(20), x, y, .bool(LoomView.buttonPointer)]], at: p, modifiers: modifiers)
+         guard drawsRustPage, hostedPage != nil, !hearsSwiftPointer else { return false }
+@@ -219,7 +229,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     public func wakeForReading() {}
+     private var holdsRustSwipe: Bool { false }
+     private func dropRustSwipe() {}
+-    func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) {}
++    @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32) -> Bool { false }
+     private func hostedMove(_ p: CGPoint, held: Bool, modifiers: UInt32) -> Bool { false }
+     func stopRustWheel() {}
+     func endRustWheel(_ phase: Int) {}
+@@ -1789,8 +1799,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+ 
+     public func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
+         let swiped = button == 0 && holdsRustSwipe
+-        func pressHostedPage() { hostedPointer([[.int(0), .double(Double(p.x)), .double(Double(p.y)), .int(clicks)]], at: p, modifiers: modifiers) }
+-        if button == 0, !swiped { pressHostedPage() }
++        func pressHostedPage() -> Bool { hostedPointer([[.int(0), .double(Double(p.x)), .double(Double(p.y)), .int(clicks)]], at: p, modifiers: modifiers) }
++        if button == 0, !swiped, pressHostedPage() { return }
+         wakeHostedPage()
+         #if os(Linux) || os(Windows)
+         if button == 0, pressRustField(p, clicks: clicks, modifiers: modifiers) { return }
+@@ -1822,12 +1832,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+             if e.kind == .scroll { scrollActions.catchKeyed(e) }
+             return false
+         }
+-        if button == 0, pressBar(at: p, jumps: modifiers & 4 != 0) { return swiped ? pressHostedPage() : () }
++        if button == 0, pressBar(at: p, jumps: modifiers & 4 != 0) { if swiped { _ = pressHostedPage() }; return }
+         swipePress = button == 0 && pressSwipe(p)
+         if swiped { dropRustSwipe() }
+         if swipePress { return }
+         if swiped {
+-            pressHostedPage()
++            if pressHostedPage() { return }
+             wakeHostedPage()
+         }
+         let keep = keepingFocus ?? preparePress(at: p, button: button)
+@@ -2046,7 +2056,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
+     public var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
+ 
+     public func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
+-        if button == 0 { hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)]], at: p, modifiers: modifiers) }
++        if button == 0, hostedPointer(reorder?.drag.isActive == true ? [[.int(7)]] : [[.int(1), .double(Double(p.x)), .double(Double(p.y)), .null, .bool(true)]], at: p, modifiers: modifiers) { return }
+         wakeHostedPage()
+         #if os(Linux) || os(Windows)
+         if button == 0, Self.rustTypist != nil { return }
+diff --git a/rust/bridge/src/page/interaction.rs b/rust/bridge/src/page/interaction.rs
+index 56663bf..a9607df 100644
+--- a/rust/bridge/src/page/interaction.rs
++++ b/rust/bridge/src/page/interaction.rs
+@@ -382,8 +382,14 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer
+             if changed {
+                 super::selection::check(&mut live.selection, &snap, &live.metrics);
+             }
++            let chose_token = live.metrics.hosted.is_some() && changes.iter().any(|change| matches!(change, Change::ChooseToken { .. }));
+             if live.metrics.hosted.is_some() {
+                 live.swipe_calls.extend(changes.iter().filter_map(|change| super::swipes::call(snap.session, change)));
++                live.token_calls.extend(changes.iter().filter_map(|change| {
++                    let Change::RemoveToken { instance, id } = *change else { return None };
++                    let item = snap.session.instances().get(instance as usize)?;
++                    Some((item.identity.0, item.node.0, id))
++                }));
+             }
+             let mut looks = changes
+                 .iter()
+@@ -395,6 +401,10 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer
+                     _ => None,
+                 })
+                 .collect::<Vec<_>>();
++            if chose_token {
++                let system = if cfg!(windows) { System::Windows } else { System::Linux };
++                live.page.sync_hosted_token_editor(system);
++            }
+             if let Some((at, buttons)) = pointed {
+                 looks.push((4, live.page.cursor_kind_at(at, buttons).ok()?));
+             }
+diff --git a/rust/bridge/src/page/queries.rs b/rust/bridge/src/page/queries.rs
+index 2d30fbc..bdba7a1 100644
+--- a/rust/bridge/src/page/queries.rs
++++ b/rust/bridge/src/page/queries.rs
+@@ -144,6 +144,21 @@ pub(super) fn query(id: u64, request: &[Input<'_>]) -> Option<Vec<u8>> {
+                 w.value(session.values(), value, 0)?;
+             }
+         }
++        [Input::Text("tokenFocus")] => {
++            let focus = page.focused_identity();
++            let token = focus.is_some_and(|id| page.snapshot().is_ok_and(|snap| snap.session.instances().iter().any(|item| item.identity == id && Kind::from_code(item.kind) == Some(Kind::TokenField))));
++            w.byte(u8::from(token))?;
++        }
++        [Input::Text("tokenCalls")] => {
++            let calls = std::mem::take(&mut live.token_calls);
++            w.count(calls.len())?;
++            for (identity, node, id) in calls {
++                w.u64(identity)?;
++                w.u32(node)?;
++                w.byte(u8::from(id.is_some()))?;
++                if let Some(id) = id { w.put(&id.to_le_bytes())?; }
++            }
++        }
+         [Input::Text("swipes")] => {
+             let rows = page.swiped_rows();
+             let held = page.held_swipe();
+diff --git a/rust/bridge/src/page.rs b/rust/bridge/src/page.rs
+index ad7f709..8936d4d 100644
+--- a/rust/bridge/src/page.rs
++++ b/rust/bridge/src/page.rs
+@@ -54,6 +54,7 @@ struct LivePage {
+     scrolls: ScrollPlaces,
+     moves: list_moves::Moves,
+     swipe_calls: Vec<swipes::Call>,
++    token_calls: Vec<(u64, u32, Option<i64>)>,
+     element_scratch: Vec<u8>,
+     control_resources: Vec<Vec<u8>>,
+     metrics: Measurements,
+@@ -1076,6 +1077,7 @@ fn configured(
+                         element_scratch: Vec::new(),
+                         control_resources: Vec::new(),
+                         swipe_calls: Vec::new(),
++                        token_calls: Vec::new(),
+                         page,
+                         surface,
+                         shown: (f64::NAN, 0.),
+@@ -1268,6 +1270,7 @@ pub(crate) fn open_hosted(
+                     scrolls: ScrollPlaces::default(),
+                     moves: Default::default(),
+                     swipe_calls: Vec::new(),
++                    token_calls: Vec::new(),
+                     element_scratch: Vec::new(),
+                     control_resources: Vec::new(),
+                     page,
+diff --git a/rust/runtime/src/page.rs b/rust/runtime/src/page.rs
+index c8d9606..2d9064e 100644
+--- a/rust/runtime/src/page.rs
++++ b/rust/runtime/src/page.rs
+@@ -2461,6 +2461,23 @@ impl<'doc> Page<'doc> {
+         self.interaction.as_mut()?.typing.as_mut()
+     }
+ 
++    pub fn sync_hosted_token_editor(&mut self, system: crate::controls::input_keys::System) {
++        use crate::controls::typing::Typing;
++        let Some((instance, active)) = self.layout.focused_field() else { return };
++        let Some(node) = self.session.instances().get(instance as usize) else { return };
++        if Kind::from_code(node.kind) != Some(Kind::TokenField) { return; }
++        let Some(state) = self.interaction.as_mut() else { return };
++        let identity = active.identity;
++        let text = active.edit.committed_text();
++        let same = state.typing.as_ref().is_some_and(|typing| typing.identity == identity && typing.editor.edit.committed_text() == text);
++        if !same {
++            state.typing = Some(Typing::new(identity, text, active.edit.multiline, 0, system));
++        }
++        if let Some(typing) = &mut state.typing {
++            typing.editor.edit.select(active.edit.anchor(), active.edit.caret());
++        }
++    }
++
+     pub fn press_field(&mut self, room: Option<FieldRoom>, before: Option<InstanceId>, is_held: bool, now: f64) {
+         let focused = self.focused_identity();
+         if let Some(typing) = self.typing().filter(|typing| Some(typing.identity) == focused) {
