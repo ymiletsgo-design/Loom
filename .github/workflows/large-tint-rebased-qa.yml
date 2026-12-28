@@ -1,0 +1,42 @@
+name: Rebased native window large tinted picture parity
+on:
+  push:
+    branches: [qa-large-tint-current-4622]
+    paths:
+      - '.github/workflows/large-tint-rebased-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ymiletsgo-design/Loom
+          ref: 5ffc782958c8a7d3a9eb4f61176051473884cdca
+          persist-credentials: false
+      - name: Verify the exact rebased PR source
+        run: test "$(git rev-parse HEAD)" = 5ffc782958c8a7d3a9eb4f61176051473884cdca
+      - uses: ./.github/actions/setup-ffmpeg
+      - name: Install native GPUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libasound2-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxcb-xkb-dev libxkbcommon-x11-dev mesa-vulkan-drivers pkg-config x11-apps xdotool xvfb
+      - name: Windowless native tests
+        working-directory: rust
+        run: cargo test --release --locked -p loom-render --test scene_large_tinted_pictures --test software_pictures
+      - name: Actual GPUI native capture comparison
+        working-directory: Devkit/gpui
+        run: |
+          set -o pipefail
+          xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture the_windowless_large_tinted_picture_agrees_with_the_native_window -- --nocapture 2>&1 | tee large-tint-native.log
+          xvfb-run -a cargo test --release --locked --lib --features runtime-render,capture the_windowless_inset_shadow_agrees_with_the_native_window -- --nocapture 2>&1 | tee inset-native.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rebased-native-window-tint-log
+          path: |
+            Devkit/gpui/large-tint-native.log
+            Devkit/gpui/inset-native.log
