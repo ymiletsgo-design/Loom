@@ -310,6 +310,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         dy != 0.
     }
     thread_local! { static MOVES: Cell<(usize, f32)> = const { Cell::new((0, 0.)) }; }
+    thread_local! { static WHEEL_KIND: Cell<Option<bool>> = const { Cell::new(None) }; }
     thread_local! { static CALLS: Cell<usize> = const { Cell::new(0) }; }
     extern "C" fn called() { CALLS.set(CALLS.get() + 1); }
     extern "C" fn ignored() {}
@@ -319,8 +320,9 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         if kind == 1 || kind == 2 { PRESSES.set(PRESSES.get() + 1); }
         called();
     }
-    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, precise: bool) {
         called();
+        WHEEL_KIND.set(Some(precise));
         let (count, delta) = MOVES.get();
         MOVES.set((count + 1, delta + dy));
     }
@@ -340,7 +342,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         MOVES.set((0, 0.));
         let original = SHOWN.with_borrow(Option::clone);
         CALLS.set(0);
-        for delta in [ScrollDelta::Pixels(point(px(0.), px(-5.))), ScrollDelta::Lines(point(0., -0.25))] {
+        for delta in [ScrollDelta::Pixels(point(px(0.), px(-5.))), ScrollDelta::Pixels(point(px(0.), px(-10.)))] {
             frame_log::system::open(true);
             window.dispatch_event(PlatformInput::Scroll(ScrollEvent { position: at, delta, ..Default::default() }), cx);
             window.draw(cx).clear(cx);
@@ -354,6 +356,25 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         flush();
         flush();
         assert_eq!(MOVES.get(), (1, -15.));
+        assert_eq!(WHEEL_KIND.take(), Some(true));
+        // A ready strip in either direction must not convert a wheel notch
+        // into one immediate precise movement. Flush any frame-coalesced input
+        // and observe the actual host callback.
+        for dy in [-0.25, 0.25, -3., 3.] {
+            SHOWN.set(original.clone());
+            MOVES.set((0, 0.));
+            WHEEL_KIND.set(None);
+            let before = SHOWN.with_borrow(|s| s.as_ref()?.scene.indicator_offset());
+            window.dispatch_event(PlatformInput::Scroll(ScrollEvent {
+                position: at, delta: ScrollDelta::Lines(point(0., dy)), ..Default::default()
+            }), cx);
+            super::wheel::flush();
+            flush();
+            assert_eq!(WHEEL_KIND.take(), Some(false), "line wheel must stay discrete");
+            assert_eq!(MOVES.get(), (1, dy * 40.));
+            assert_eq!(SHOWN.with_borrow(|s| s.as_ref()?.scene.indicator_offset()), before,
+                "discrete wheel must not jump the retained strip");
+        }
         SHOWN.set(original);
         MOVES.set((0, 0.));
         begin(at, true);
