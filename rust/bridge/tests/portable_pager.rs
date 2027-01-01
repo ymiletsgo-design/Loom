@@ -145,6 +145,72 @@ fn pagers_in_unused_alternatives_release_swipe_back() {
 }
 
 #[test]
+fn a_pager_that_refuses_selection_reports_the_original_page_again() {
+    use loom_runtime::controls::{batch::{Input as Touch, TimedInput}, wheel::Phase};
+    use loom_runtime::model::Value;
+
+    let bytes = document(r#"
+state page = 0
+state calls = []
+Pager(selection: page) { Rect(); Rect() }.id("pager")
+    .onChange { calls.append(["asked", newValue]) }
+    .onPage { calls.append(["page", position, animated]) }
+"#);
+    let mut surface = viewport(VIEWPORT);
+    let mut page = open(&bytes, surface);
+    for (time, dx, phase) in [
+        (0., 0., Phase::Began),
+        (0.01, -30., Phase::Changed),
+        (0.02, -50., Phase::Changed),
+        (1., 0., Phase::Ended),
+    ] {
+        surface.now = time;
+        let input = TimedInput {
+            time,
+            event: Touch::Wheel {
+                point: Point { x: 100., y: 50. },
+                dx,
+                dy: 0.,
+                phase,
+                momentum: Phase::None,
+                precise: true,
+                modifiers: 0,
+                inverted: true,
+            },
+        };
+        page.step_inputs(&[], &[input], surface, &mut Host, |_, _, _| Default::default()).unwrap();
+    }
+    let view = page.snapshot().unwrap();
+    let [Value::Int(selected), Value::List(log)] = view.session.state() else { panic!("pager state") };
+    assert_eq!(*selected, 0);
+    let values = view.session.values();
+    let calls = values.list(*log).unwrap();
+    assert_eq!(calls.len(), 4);
+    let read = |call: Value| {
+        let Value::List(args) = call else { panic!("callback arguments") };
+        let args = values.list(args).unwrap();
+        (values.text(args[0]).unwrap(), &args[1..])
+    };
+    assert_eq!(read(calls[0]), ("page".to_owned(), &[Value::Double(0.4), Value::Bool(false)][..]));
+    assert_eq!(read(calls[1]), ("asked".to_owned(), &[Value::Int(1)][..]));
+    assert_eq!(read(calls[2]), ("page".to_owned(), &[Value::Double(1.), Value::Bool(true)][..]));
+    assert_eq!(read(calls[3]), ("page".to_owned(), &[Value::Double(0.), Value::Bool(true)][..]));
+    let instance = page.named_instance("pager").unwrap();
+    let element = view.layout.element(instance as usize).unwrap();
+    let scroll = view.layout.layout.tree.scroll(element).unwrap();
+    assert_eq!(scroll.value, 0.);
+    assert_eq!(scroll.offset.x, 80., "the glide starts from the released position");
+    surface.now = 2.;
+    page.step(&[], &[], surface, &mut Host).unwrap();
+    let view = page.snapshot().unwrap();
+    let scroll = view.layout.layout.tree.scroll(view.layout.element(instance as usize).unwrap()).unwrap();
+    assert_eq!(scroll.offset.x, 0.);
+    assert_eq!(scroll.pager_keep, -1);
+    let Value::List(log) = view.session.state()[1] else { panic!("callback log") };
+    assert_eq!(view.session.values().list(log).unwrap().len(), 4);
+}
+
+#[test]
 fn horizontal_hits_distinguish_overflow_pagers_and_reveal_rows() {
     let bytes = document(
         r#"VStack(spacing: 0) {
