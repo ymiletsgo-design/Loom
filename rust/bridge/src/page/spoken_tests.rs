@@ -334,6 +334,53 @@ fn secret_text_is_read_only_by_a_screen_reader() {
 }
 
 #[test]
+fn the_direct_reader_focuses_a_secret_field_but_cannot_press_it() {
+    use crate::{act_on_spoken, ask_page, spoken_items, with_page};
+    use loom_runtime::{access::{Allowed, ToldRole}, controls::typing::Typed};
+    use super::interaction::tests::{install_field_host, type_field};
+
+    // SensitiveSpeechTests.testAScreenReaderFocusesASecretFieldAndIsOfferedNoPress.
+    install_field_host();
+    let id = hosted_surface(&document(r#"VStack { TextField("Secret").secretField("password").id("pin") }"#), 1, 8);
+    let area = Frame { x: 0., y: 0., width: 320., height: 480. };
+    let read = || {
+        let (revision, items) = spoken_items(id, true, area).unwrap();
+        let item = items.into_iter().find(|item| item.told.label == "Secret").unwrap();
+        assert_eq!(item.told.role, ToldRole::Secret);
+        assert!(item.told.secret && item.told.allowed.has(Allowed::FOCUS));
+        assert!(!item.told.allowed.has(Allowed::PRESS));
+        assert!(item.text.is_none());
+        (revision, item)
+    };
+    let act = |action| {
+        let (revision, item) = read();
+        act_on_spoken(id, revision, item.told.part, &[
+            Input::Int(item.identity as i64), Input::Bool(true), Input::Int(action),
+            Input::Null, Input::Text(""), Input::Double(area.x), Input::Double(area.y),
+            Input::Double(area.width), Input::Double(area.height), Input::Double(0.),
+        ])
+    };
+    let password = || ask_page(id, &[Input::Text("secretField"), Input::Text("password")]).unwrap();
+    let focus = || with_page(id, |page| page.focused_identity()).unwrap();
+
+    assert!(!act(0));
+    assert!(focus().is_none());
+    type_field(id, Typed::Text("q"));
+    assert_eq!(password(), 0_u32.to_le_bytes());
+    assert!(act(4));
+    let (_, item) = read();
+    assert_eq!(focus().map(|id| id.0), Some(item.identity));
+    type_field(id, Typed::Text("zq7"));
+    assert_eq!(password(), [3_u32.to_le_bytes().as_slice(), b"zq7"].concat());
+    let (_, items) = spoken_items(id, true, area).unwrap();
+    for item in items {
+        assert!(![item.told.label, item.told.value, item.told.help].iter().any(|text| text.contains("zq7")));
+        assert!(item.text.is_none());
+    }
+    assert!(crate::free(id));
+}
+
+#[test]
 fn a_secure_or_secret_input_is_never_told_or_spoken() {
     let typed = "zq7-typed-zq7";
     let holds = |bytes: &[u8], text: &str| bytes.windows(text.len()).any(|at| at == text.as_bytes());
