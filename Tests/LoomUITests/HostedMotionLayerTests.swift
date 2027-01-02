@@ -101,7 +101,6 @@ final class HostedMotionLayerTests: XCTestCase {
         let hosted = try XCTUnwrap(motion.first)
         XCTAssertFalse(window.isKeyWindow)
         XCTAssertEqual(hosted.shown, [true])
-        XCTAssertEqual(view.renderer.playingHosts.count, 0)
         view.isHidden = true
         XCTAssertEqual(hosted.shown, [true, false])
         view.isHidden = false
@@ -113,18 +112,5 @@ final class HostedMotionLayerTests: XCTestCase {
         view.runtime.set("shown", .bool(false))
         view.updateNow()
         XCTAssertEqual(hosted.shown, [true, false, true, false, true, false], "a removed layer is told once")
-        XCTAssertEqual(view.renderer.motionHosts.count, 0)
-    }
-
-    func testShownInALayerHostFollowsPlaysMedia() throws {
-        let hosted = MotionLayer()
-        let host = LoomLayerHost(document: try LoomCompiler.compile("Media(\"video\").frame(width: 80, height: 60)"), size: CGSize(width: 80, height: 60), layers: { _ in hosted }, trust: .app)
-        host.updateNow()
-        XCTAssertEqual(hosted.resizes.map(\.0), [CGSize(width: 80, height: 60)])
-        XCTAssertEqual(hosted.shown, [])
-        host.playsMedia = true
-        XCTAssertEqual(hosted.shown, [true])
-        host.playsMedia = false
-        XCTAssertEqual(hosted.shown, [true, false])
     }
 }

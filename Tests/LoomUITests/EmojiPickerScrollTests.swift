@@ -21,7 +21,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
 
     override func tearDown() {
         made = [:]
-        LoomPageLayers.skipsStableHostedPlayback = true
         super.tearDown()
     }
 
@@ -123,9 +122,7 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         }
         XCTAssertFalse(initiallyVisible.isEmpty)
         for key in initiallyVisible { XCTAssertTrue(playing(key), key) }
-        let skips = view.renderer.hostedPlaybackSkips
         view.scroll(scroll, by: 3)
-        XCTAssertGreaterThan(view.renderer.hostedPlaybackSkips, skips)
         view.scroll(scroll, by: 900)
         view.refreshInlinePlayback()
         for key in initiallyVisible {
@@ -141,21 +138,6 @@ final class EmojiPickerScrollTests: LoomUITestCase {
         }
         XCTAssertFalse(nowVisible.isEmpty)
         for key in nowVisible { XCTAssertTrue(playing(key), key) }
-    }
-
-    @MainActor func testPlaybackSkipMatchesAFullHostScan() throws {
-        let assumed = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = assumed }
-        func snapshot(skips: Bool) throws -> [String: Bool] {
-            LoomPageLayers.skipsStableHostedPlayback = skips
-            let (view, players) = try host(grid, items: cells(160, animated: true), players: true)
-            let scroll = try XCTUnwrap(view.firstScroll())
-            for _ in 0..<24 { view.scroll(scroll, by: 7) }
-            view.refreshInlinePlayback()
-            return players.mapValues { $0.playable.last == true }
-        }
-        XCTAssertEqual(try snapshot(skips: true), try snapshot(skips: false))
     }
 
     @MainActor func testInsertRemoveResizeAndNestedScrollKeepPlaybackAndPins() throws {

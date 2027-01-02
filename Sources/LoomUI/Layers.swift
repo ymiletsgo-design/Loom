@@ -48,14 +48,6 @@ final class LoomLayer: LoomActionlessCALayer {
         set { ownerLink = newValue?.link }
     }
     final var surface: LoomSurface?
-    var hosted: LoomHostedLayer?
-    var hostedKey: String?
-    var hostedPlaying = false
-    var hostedShown = false
-    var hostedSize: CGSize?
-    var hostedRect: CGRect?
-    var playingHostIndex: Int?
-
     var pressTransform: CATransform3D?
     var shader: LoomShaderState?
 }

@@ -152,9 +152,9 @@ final class LoomShaderTextures {
                 guard let host = host as? any LoomPageView, let layer = textureLayer(id, in: host, for: state),
                       let pixels = LoomElementTexture.pixels(layer.bounds.size, scale: scale) else { clear(slot); continue }
                 (width, height) = pixels
-                var active = false, playing = false
-                Self.hash(layer, into: &signature, active: &active, playing: &playing)
-                moving = moving || active || playing
+                var active = false
+                Self.hash(layer, into: &signature, active: &active)
+                moving = moving || active
                 if active { signature.combine(CACurrentMediaTime()) }
                 source = active ? (layer.presentation() ?? layer) : layer
                 composed = slot.spec.mipmapped || LoomLayerCopy.filtersAlpha(layer) ? (layer, active) : nil
@@ -272,7 +272,7 @@ final class LoomShaderTextures {
         }
     }
 
-    static func hash(_ layer: CALayer, into h: inout Hasher, active: inout Bool, playing: inout Bool, tracksMotion: Bool = true) {
+    static func hash(_ layer: CALayer, into h: inout Hasher, active: inout Bool, tracksMotion: Bool = true) {
         h.combine(ObjectIdentifier(layer)); h.combine(layer.shownContents.map(ObjectIdentifier.init))
         h.combine(layer.backgroundColor); h.combine(layer.borderColor); h.combine(layer.borderWidth)
         h.combine(layer.cornerRadius); h.combine(layer.opacity); h.combine(layer.isHidden)
@@ -282,19 +282,18 @@ final class LoomShaderTextures {
         if let loom = layer as? LoomLayer {
             h.combine(loom.owner?.styleStamp)
             if loom.shadowOpacity > 0 { h.combine(loom.shadowColor) }
-            if loom.hostedPlaying { playing = true }
         }
         if let live = layer as? LiveTextLayer { h.combine(live.version) }
         if let path = layer as? CAShapeLayer { h.combine(path.path.map(ObjectIdentifier.init)); h.combine(path.fillColor) }
         if let gradient = layer as? CAGradientLayer { h.combine(gradient.colors?.count) }
         if tracksMotion, layer.animationKeys()?.isEmpty == false { active = true }
-        if let mask = layer.mask { hash(mask, into: &h, active: &active, playing: &playing, tracksMotion: tracksMotion) }
+        if let mask = layer.mask { hash(mask, into: &h, active: &active, tracksMotion: tracksMotion) }
         let children = layer.sublayers ?? []
         h.combine(children.count)
         for child in children {
             h.combine(child.position.x); h.combine(child.position.y)
             if !CATransform3DIsIdentity(child.transform) { h.combine(transform: child.transform) }
-            hash(child, into: &h, active: &active, playing: &playing, tracksMotion: tracksMotion)
+            hash(child, into: &h, active: &active, tracksMotion: tracksMotion)
         }
     }
 

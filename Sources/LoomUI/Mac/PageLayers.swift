@@ -15,8 +15,6 @@ final class LoomPageLayers: LoomEffectHost {
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
     var space = LoomRasterSpace.of(nil)
     var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
-    var hostedPlaybackSkips = 0
-    static var skipsStableHostedPlayback = true
     let gradientSpaces = LoomGradientSpaces<CAGradientLayer>()
     var windowInactive = false
     var rescaling = false
@@ -24,7 +22,6 @@ final class LoomPageLayers: LoomEffectHost {
     var effectBudget: LoomEffectBudget?
     var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?, portableShaders: Set<String> = []
-    var hostedLayers: LoomHostedLayerFactory?
     var raisedHost: (() -> CALayer?)?
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var nativeKinds: Set<NodeKind> = [.searchField, .tokenField]
@@ -39,37 +36,10 @@ final class LoomPageLayers: LoomEffectHost {
 
     lazy var emojiLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
     private(set) lazy var inlineMediaLayers = NSHashTable<LoomInlineEmoji>.weakObjects()
-    private(set) var playingHosts: [LoomLayer] = []
-    var dataHostedLayers: [LoomLayer: LoomMediaSlot] = [:]
-    private(set) lazy var activeHosts = NSHashTable<LoomLayer>.weakObjects()
-    var playbackViewport: CGRect?
-    var unplacedHosts: [LoomLayer] = []
-    private(set) lazy var motionHosts = NSHashTable<LoomLayer>.weakObjects()
-    var layerHostShown = false
-    private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
-    var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 }
+    var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 }
     var onInlineMedia: (() -> Void)?
 
-    func addPlayingHost(_ l: LoomLayer) {
-        guard l.playingHostIndex == nil else { return }
-        l.hostedRect = nil
-        if playbackViewport != nil { unplacedHosts.append(l) }
-        l.playingHostIndex = playingHosts.count
-        playingHosts.append(l)
-    }
-
-    func removePlayingHost(_ l: LoomLayer) {
-        guard let i = l.playingHostIndex else { return }
-        l.playingHostIndex = nil
-        if !unplacedHosts.isEmpty { unplacedHosts.removeAll { $0 === l } }
-        let last = playingHosts.removeLast()
-        guard last !== l else { return }
-        playingHosts[i] = last
-        last.playingHostIndex = i
-    }
-
     func updateInlinePlayback(visible: CGRect?) {
-        if playingHosts.count > 0 { updateHostedPlayback(visible: visible) }
         for media in inlineMediaLayers.allObjects {
             guard let layer = media.parent, media.hasMedia else { inlineMediaLayers.remove(media); continue }
             media.updatePlayback(visible: visible) { layer.convert($0, to: root) }
@@ -91,15 +61,13 @@ final class LoomPageLayers: LoomEffectHost {
     }
 
     deinit {
-        for host in playingHosts + viewportPlaybackHosts.allObjects { unhost(host) }
         for emoji in emojiLayers.allObjects { emoji.removeAll() }
         LoomLayerTransaction.still { Self.dismantle(root) }
     }
 
     static func dismantle(_ layer: CALayer) {
         guard let sublayers = layer.sublayers else { return }
-        let hosted = (layer as? LoomLayer)?.hosted?.layer
-        for s in sublayers where s !== hosted { dismantle(s) }
+        for s in sublayers { dismantle(s) }
         layer.sublayers = nil
     }
 

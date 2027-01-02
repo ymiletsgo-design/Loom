@@ -166,60 +166,6 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         super.tearDown()
     }
 
-    private func layers(_ source: String, height: CGFloat) throws -> LoomLayerHost {
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        return LoomLayerHost(document: document, size: CGSize(width: 400, height: height), layers: { [unowned self] slot in
-            let player = TestPlayer(key: slot.image)
-            players[slot.image] = player
-            return player
-        })
-    }
-
-    func testReplacementPausesAndReleasesThePreviousLayer() throws {
-        weak var page: LoomLayerHost?
-        let before = TestPlayer.live
-        try autoreleasepool {
-            let host = try layers(#"""
-            state k = "peerStatus:1"
-            VStack(spacing: 0) { Spacer().frame(height: 100); Media(k).frame(width: 16, height: 16) }
-            """#, height: 200)
-            page = host
-            let renderer = host.renderer
-            let first = try XCTUnwrap(players["peerStatus:1"])
-            XCTAssertEqual(renderer.playingHosts.count, 1)
-            XCTAssertTrue(renderer.hasPlayableMedia)
-            XCTAssertEqual(first.playable, [])
-            host.playsMedia = true
-            XCTAssertEqual(first.playable, [true])
-            renderer.updateInlinePlayback(visible: host.layer.bounds)
-            renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 40, width: 400, height: 50))
-            XCTAssertEqual(first.playable, [true])
-            renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 1000, width: 400, height: 50))
-            XCTAssertEqual(first.playable, [true, false])
-            renderer.updateInlinePlayback(visible: host.layer.bounds)
-            host.playsMedia = false
-            XCTAssertEqual(first.playable, [true, false, true, false])
-            host.playsMedia = true
-            host.runtime.set("k", .string("peerStatus:2"))
-            host.updateNow()
-            XCTAssertEqual(players.count, 2)
-            XCTAssertEqual(first.playable.last, false)
-            XCTAssertNil(first.layer.superlayer)
-            XCTAssertEqual(renderer.playingHosts.count, 1)
-            let replacement = try XCTUnwrap(players["peerStatus:2"])
-            XCTAssertEqual(replacement.playable.last, true)
-            host.playsMedia = false
-            XCTAssertEqual(replacement.playable.last, false)
-        }
-        players.removeAll()
-        let end = Date().addingTimeInterval(5)
-        while Date() < end, page != nil || TestPlayer.live > before {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertNil(page)
-        XCTAssertEqual(TestPlayer.live, before)
-    }
-
     func testVisibleAncestorReplaysInABackgroundWindow() throws {
         let player = TestPlayer(key: "preview", playbackVisibleAncestorID: "row")
         let view = openPage(document: try LoomCompiler.compile("""
@@ -268,16 +214,6 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         view.window?.contentView = nil
         view.refreshInlinePlayback()
         for key in current { XCTAssertEqual(made[key]?.playable.last, false) }
-    }
-
-    func testHostedPlayersInAnAboveNativesSubtreePlayWhileTheirRaisedFrameIsVisible() throws {
-        let view = try layers("VStack(spacing: 0) { Spacer().frame(height: 100); ZStack(alignment: .topLeading) { Media(\"x\").frame(width: 16, height: 16) }.frame(width: 16, height: 16).aboveNatives() }", height: 200)
-        view.updateNow()
-        let player = try XCTUnwrap(players["x"])
-        view.renderer.updateInlinePlayback(visible: view.layer.bounds)
-        XCTAssertEqual(player.playable, [true])
-        view.renderer.updateInlinePlayback(visible: CGRect(x: 0, y: 1000, width: 400, height: 50))
-        XCTAssertEqual(player.playable, [true, false])
     }
 
     private func clippedMedia(_ source: String) throws -> LoomMacPageView {
@@ -334,54 +270,6 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         XCTAssertEqual(playing(y: 20, height: 15), ["inner"])
     }
 
-    func testRemovedHostsLeaveTheListAndAreReleased() throws {
-        func settle() {
-            let end = Date().addingTimeInterval(5)
-            while Date() < end, TestPlayer.live > 0 { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-            XCTAssertEqual(TestPlayer.live, 0)
-        }
-        settle()
-        try autoreleasepool {
-            let doc = try Document(data: LoomCompiler.compile("""
-            state rows = [1, 2, 3]
-            VStack(spacing: 0) { for r in rows key r { Media("p\\(r)").frame(width: 16, height: 16) } }
-            """).encoded())
-            let view = LoomLayerHost(document: doc, size: CGSize(width: 400, height: 400), layers: { TestPlayer(key: $0.image) })
-            for rows in [[1, 2, 3], [2, 3], [3, 2, 4, 5], [5], [], [6, 1], [1, 7, 6, 8], [8, 1]] {
-                autoreleasepool {
-                    view.runtime.set("rows", .list(rows.map { .int($0) }))
-                    view.updateNow()
-                    view.renderer.updateInlinePlayback(visible: view.layer.bounds)
-                }
-                let hosts = view.renderer.playingHosts
-                XCTAssertEqual(hosts.compactMap { ($0.hosted as? TestPlayer)?.key }.sorted(), rows.map { "p\($0)" }.sorted())
-                XCTAssertEqual(hosts.map(\.playingHostIndex), Array(hosts.indices))
-                XCTAssertEqual(TestPlayer.live, rows.count)
-            }
-        }
-        settle()
-    }
-
-    func testHostsRemovedWithAnExitTransitionLeaveTheListAndPause() throws {
-        let view = try layers("""
-        state rows = [1, 2]
-        VStack(spacing: 0) { for r in rows key r { Media("p\\(r)").frame(width: 16, height: 16).transition("|fade") } }
-        """, height: 400)
-        view.updateNow()
-        CATransaction.flush()
-        view.renderer.updateInlinePlayback(visible: view.layer.bounds)
-        XCTAssertEqual(players["p1"]?.playable, [true])
-        view.runtime.set("rows", .list([.int(2)]))
-        view.updateNow()
-        CATransaction.flush()
-        let deadline = Date().addingTimeInterval(5)
-        while view.renderer.playingHosts.count > 1, Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-        XCTAssertEqual(view.renderer.playingHosts.compactMap { ($0.hosted as? TestPlayer)?.key }, ["p2"])
-        XCTAssertEqual(players["p1"]?.playable.last, false)
-    }
-
     func testHostedPlayersFollowRowEditsAndMovedContainers() throws {
         let view = try clippedMedia("""
         state rows = [1, 2, 3]
@@ -419,64 +307,6 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         XCTAssertEqual(playing([3, 1, 2], y: 160, height: 15), [3])
     }
 
-    func testPlayingHostsMatchTheVisibleCellsWhileALazyGridScrollsAndChanges() throws {
-        let skips = LoomPageLayers.skipsStableHostedPlayback
-        defer { LoomPageLayers.skipsStableHostedPlayback = skips }
-        for stable in [false, true] {
-            LoomPageLayers.skipsStableHostedPlayback = stable
-            let view = LoomLayerHost(document: try Document(data: LoomCompiler.compile("""
-            state rows = []
-            state big = 0
-            ScrollView {
-                LazyGrid(columns: 4, spacing: 6, rowSpacing: 6) {
-                    for r in rows key r { ZStack { Media("p\\(r)").frame(width: big == r ? 50 : 40, height: big == r ? 50 : 40) }.frame(height: 50) }
-                }
-            }.fillHeight().id("list")
-            """).encoded()), size: CGSize(width: 220, height: 200), layers: { TestPlayer(key: $0.image) })
-            var rows = Array(1...400)
-            view.runtime.set("rows", .list(rows.map { .int($0) }))
-            view.updateNow()
-            view.playsMedia = true
-            let list = try XCTUnwrap(view.element(id: "list")?.scrollInstance)
-            let visible = view.layer.bounds
-            var random = SystemRandomNumberGenerator()
-            var playing: Set<Int> = []
-            var mismatches = Set<Int>()
-            for step in 0 ..< 400 {
-                if step % 23 == 22 {
-                    rows.remove(at: Int.random(in: 0 ..< rows.count, using: &random))
-                    view.runtime.set("rows", .list(rows.map { .int($0) }))
-                }
-                if step % 17 == 16 {
-                    view.runtime.set("big", .int(rows[Int.random(in: 0 ..< 60, using: &random)]))
-                }
-                let distance = Int.random(in: -6...14, using: &random)
-                XCTAssertNotNil(view.runtime.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: list)), .int(distance), .bool(false)], observing: true))
-                view.runtime.dirty = true
-                view.updateNow()
-                let near = visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5))
-                var current: Set<Int> = []
-                for host in view.renderer.playingHosts {
-                    guard let player = host.hosted as? TestPlayer, let row = Int(player.key.dropFirst()) else { continue }
-                    let rect = host.convert(host.bounds, to: view.layer)
-                    if host.hostedPlaying { current.insert(row) }
-                    XCTAssertEqual(player.playable.last ?? false, host.hostedPlaying)
-                    if host.hostedPlaying != rect.intersects(playing.contains(row) ? near : visible) {
-                        mismatches.insert(step)
-                    }
-                }
-                playing = current
-            }
-            XCTAssertTrue(mismatches.isEmpty, "Playback diverged on \(mismatches.count) steps with stable skips \(stable)")
-            XCTAssertNotNil(view.runtime.handle)
-            XCTAssertEqual(view.renderer.activeHosts.count, playing.count)
-            view.renderer.updateInlinePlayback(visible: visible)
-            for host in view.renderer.playingHosts where host.convert(host.bounds, to: view.layer).intersects(visible) {
-                XCTAssertTrue(host.hostedPlaying)
-            }
-        }
-    }
-
     func testNativePlayersPlayWhileTheirDirectPageShowsThem() throws {
         let document = try LoomCompiler.compile("""
         state isFar = false
@@ -503,17 +333,6 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         app.platformView.isHidden = false
         settle()
         XCTAssertEqual(near.playable, [true, false, true])
-    }
-
-    func testStillHostedLayersRegisterNoPlayback() throws {
-        final class Still: LoomHostedLayer {
-            let layer = CALayer()
-            func update(_ element: LoomMediaSlot, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
-        }
-        let doc = try Document(data: LoomCompiler.compile("VStack { Media(\"x\").frame(width: 16, height: 16) }").encoded())
-        let view = LoomLayerHost(document: doc, size: CGSize(width: 400, height: 200), layers: { _ in Still() })
-        XCTAssertEqual(view.renderer.playingHosts.count, 0)
-        XCTAssertFalse(view.renderer.hasPlayableMedia)
     }
 
     private final class Player: LoomHostedPlaybackLayer {
@@ -602,6 +421,30 @@ final class HostedPlaybackTests: VisibleWindowTestCase, LoomFrameSource {
         }
         XCTAssertEqual(logs[0], [["load 4", "end 3"], ["load 4"], ["failed "], ["load 4", "frame 2", "loop 3", "end 3", "failed "]])
         XCTAssertEqual(logs[1], logs[0])
+    }
+
+    func testTheMovingPicturesOfALayerHostPlayOnlyWhileTheHostPlays() throws {
+        hold(LoomFrames.source, self) { LoomFrames.source = $0 }
+        hold(LoomFramesLayer.reducesMotion, { false }) { LoomFramesLayer.reducesMotion = $0 }
+        let host = LoomLayerHost(document: try LoomCompiler.compile("""
+        state name = "first"
+        state told = []
+        VStack { if name != "" { Media("frames:hosted" + name + ":once").frame(width: 8, height: 8).onChange { told = told + [newValue.event] } } }
+        """, trust: .app), size: CGSize(width: 40, height: 40), trust: .app)
+        func waitFor(_ count: Int) -> [String] {
+            let limit = Date().addingTimeInterval(1)
+            repeat { host.updateNow(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) } while (host.value(of: "told")?.asList?.count ?? 0) < count && Date() < limit
+            return host.value(of: "told")?.asList?.compactMap(\.asString) ?? []
+        }
+        XCTAssertFalse(waitFor(2).contains("end"))
+        host.playsMedia = true
+        XCTAssertEqual(waitFor(2), ["load", "end"])
+        host.set("name", .string("second"))
+        XCTAssertEqual(waitFor(4), ["load", "end", "load", "end"])
+        XCTAssertEqual(pictures(in: host.layer).count, 1)
+        host.set("name", .string(""))
+        host.updateNow()
+        XCTAssertEqual(pictures(in: host.layer).count, 0)
     }
 
     func testAMovingPictureRestsWhileNobodySeesItAndGoesWithItsRow() throws {

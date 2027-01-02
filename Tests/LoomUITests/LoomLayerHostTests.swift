@@ -180,25 +180,6 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertEqual(host.runtime.stats.evaluations, 0)
     }
 
-    func testHostsMediaLayersAndPlaysThemWhenAsked() throws {
-        let player = TestPlayer(key: "status:1")
-        var requests = 0
-        let doc = try document(#"HStack(spacing: 0) { Media("status:1").frame(width: 16, height: 16).id("m") }"#)
-        let host = LoomLayerHost(document: doc, size: CGSize(width: 16, height: 16), layers: { _ in requests += 1; return player })
-        XCTAssertEqual(requests, 1)
-        XCTAssertTrue(layerTree(host.layer).contains { $0 === player.layer })
-        XCTAssertEqual(player.layer.frame.size, CGSize(width: 16, height: 16))
-        XCTAssertEqual(player.playable, [])
-        host.playsMedia = true
-        XCTAssertEqual(player.playable, [true])
-        host.playsMedia = false
-        XCTAssertEqual(player.playable, [true, false])
-        host.playsMedia = true
-        host.updateNow()
-        XCTAssertEqual(player.playable, [true, false, true])
-        XCTAssertEqual(requests, 1)
-    }
-
     private let green = LoomTheme(colors: ["accent": color(0, 1, 0)], isDark: false)
     private func rgb(_ element: Element) throws -> [Double]? {
         let layer = try XCTUnwrap(element.renderObject as? CALayer)
@@ -255,27 +236,6 @@ final class LoomLayerHostTests: XCTestCase {
         let layer = try XCTUnwrap(host.element(id: "s")?.renderObject as? CALayer)
         let animated = layerTree(layer).filter { !($0.animationKeys()?.isEmpty ?? true) }
         XCTAssertFalse(animated.isEmpty)
-    }
-
-    func testAHostedLayerMovesBetweenTwoHostsInEitherUpdateOrder() throws {
-        let doc = try document("""
-        state shows = false
-        ZStack { if shows { Media("orbit:gift").frame(width: 20, height: 20).id("gift") } }
-        """)
-        let shared = TestPlayer(key: "orbit:gift")
-        let layers: LoomHostedLayerFactory = { $0.image == shared.key ? shared : nil }
-        let back = LoomLayerHost(document: doc, initialState: ["shows": .bool(true)], size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
-        let front = LoomLayerHost(document: doc, size: CGSize(width: 40, height: 40), layers: layers, scale: 2)
-        let backSlot = try XCTUnwrap(back.element(id: "gift")?.renderObject as? CALayer)
-        XCTAssertTrue(shared.layer.superlayer === backSlot)
-        for (shown, hidden) in [(front, back), (back, front)] {
-            shown.set("shows", .bool(true))
-            hidden.set("shows", .bool(false))
-            front.updateNow()
-            back.updateNow()
-            let slot = try XCTUnwrap(shown.element(id: "gift")?.renderObject as? CALayer)
-            XCTAssertTrue(shared.layer.superlayer === slot, "the host that lets go after the other adopted it leaves the layer where it is")
-        }
     }
 
     func testAHostCapturedWhileAPageIsDrawnHasItsLetters() throws {

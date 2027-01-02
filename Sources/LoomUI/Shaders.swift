@@ -805,10 +805,10 @@ final class LoomShaderState {
     }
 
     private func currentSignature() -> Int {
-        var h = Hasher(), active = false, playing = false
+        var h = Hasher(), active = false
         h.combine(source.contentsScale)
         h.combine(source.masksToBounds)
-        LoomShaderTextures.hash(source, into: &h, active: &active, playing: &playing, tracksMotion: false)
+        LoomShaderTextures.hash(source, into: &h, active: &active, tracksMotion: false)
         return h.finalize()
     }
 

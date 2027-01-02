@@ -21,7 +21,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     let renderer: LoomPageLayers
     private static var preparesText = true
-    private var mediaObserver: NSObjectProtocol?
     let content = LoomPlaneLayer.make()
     private lazy var page = LoomRustLayerPage(self)
     weak var foregroundSlot: LoomLayerHostSlot?, contentSlot: LoomLayerHostSlot?
@@ -32,7 +31,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     private var committed: Bool { cycle.isCommitted }
 
     public init(document: Document, theme: LoomTheme = .light, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:],
-                size: CGSize = .zero, libraries: LoomLibraries = .standard, images: LoomImageSource? = nil, layers: LoomHostedLayerFactory? = nil,
+                size: CGSize = .zero, libraries: LoomLibraries = .standard, images: LoomImageSource? = nil,
                 trust: LoomTrust = .untrusted, scale: CGFloat? = nil, startsSources: Bool = true, rendersInitially: Bool = true,
                 hostTextRegistry: LoomHostText? = nil) {
         layer = LoomLayerHostRootLayer()
@@ -50,7 +49,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         self.textSystem = textSystem
         layoutEngine = LoomHostLayout(measurer: textSystem)
         (textSystem.hostTextTrust, textSystem.images) = (trust, images)
-        (renderer.trust, renderer.images, renderer.hostedLayers) = (trust, images, layers)
+        (renderer.trust, renderer.images) = (trust, images)
         layoutEngine.fractionalFrames = document.usesFractionalFrames
         runtime = LoomRustSession(document: document, environment: environment, initialState: LoomAccessibilityDisplay.seeded(initialState, for: document), lazy: false, libraries: libraries, trust: trust,
                               imageSizes: { [weak textSystem] name in textSystem?.naturalImageSize(name) },
@@ -64,10 +63,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         setScale(scale ?? LoomMainScreen.scale ?? 2)
         layer.addSublayer(content)
         renderer.onInlineMedia = { [weak self] in self?.syncPlayback() }
-        mediaObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak renderer] notification in
-            guard let renderer, renderer.hostedLayers != nil, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
-            renderer.reloadHostedMedia(dataID: id)
-        }
         runtime.delegate = self
         renderer.loadShaders(of: document) { [weak self] in self?.rebuild() }
         if startsSources { runtime.activateSources() }
@@ -75,15 +70,14 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     public convenience init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], size: CGSize = .zero,
-                            images: LoomImageSource? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil,
+                            images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, scale: CGFloat? = nil,
                             startsSources: Bool = true, rendersInitially: Bool = true, hostTextRegistry: LoomHostText? = nil) {
         self.init(document: document, theme: context.theme, environment: ContextEnvironment(context), initialState: initialState, size: size,
-                  libraries: context.libraries, images: images, layers: layers, trust: trust, scale: scale, startsSources: startsSources,
+                  libraries: context.libraries, images: images, trust: trust, scale: scale, startsSources: startsSources,
                   rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry)
     }
 
     deinit {
-        mediaObserver.map(NotificationCenter.default.removeObserver)
         let teardown = { [runtime, content] in
             runtime.delegate = nil
             runtime.stopSources()
@@ -126,8 +120,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
             rebuild()
         }
     }
-
-    public var hostedLayers: LoomHostedLayerFactory? { get { renderer.hostedLayers } set { renderer.hostedLayers = newValue; rebuild() } }
 
     public var playsMedia = false { didSet { if playsMedia != oldValue { syncPlayback() } } }
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
@@ -183,8 +175,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     }
 
     private func syncPlayback() {
-        renderer.layerHostShown = playsMedia
-        renderer.updateHostedVisibility()
+        if committed { page.films.values.forEach { $0.setPlayable(playsMedia) } }
         guard renderer.hasPlayableMedia else { return }
         renderer.updateInlinePlayback(visible: playsMedia ? content.bounds : nil)
     }
@@ -231,6 +222,7 @@ final class LoomRustLayerPage {
     private var frames: LoomFrameLink?, deadline = Double.infinity
     private let root = LoomPlaneLayer.make(), display: LoomMacDisplay, finishShaders: () -> Void
     private var resources = 0, session: LoomRustSession?, parts: [UInt64: LoomLayer] = [:]
+    fileprivate private(set) var films: [UInt64: LoomFramesLayer] = [:]
     private var bytes = [UInt8](repeating: 0, count: 4096)
 
     init(_ host: LoomLayerHost) {
@@ -273,16 +265,16 @@ final class LoomRustLayerPage {
         if !deadline.isFinite || cleanup != nil { frames = nil }
         else if frames == nil { frames = LoomScreenFrames.shared.link { _ in draw() } }
         for (id, part) in parts where part.superlayer == nil {
-            if id & 255 == UInt64(LoomMacResource.media.rawValue) { host.renderer.unhost(part) } else { part.endShading() }
+            part.endShading()
             parts[id] = nil
         }
+        films = films.filter { $0.value.layer.superlayer != nil }
         while targets?.isAtEnd == false {
             guard let key = targets?.integer(8), let instance = targets?.integer(4) else { return fail("openingFrames") }
             guard let element = runtime.projectedElement(instance: key) else { continue }
             let layers = display.layers(page: page.id, node: .max - 2, ordinal: UInt32(instance))
             guard let plane = layers.first else { element.renderObject = nil; continue }
-            let mounts = element.kind == .media || element.kind == .particles
-            element.renderObject = mounts ? sequence(first: plane, next: { $0.sublayers?.first }).first { $0 is LoomLayer } ?? plane : plane
+            element.renderObject = element.kind == .particles ? sequence(first: plane, next: { $0.sublayers?.first }).first { $0 is LoomLayer } ?? plane : plane
             guard element.style.animation > 0, layers.count == 1, let parent = plane.superlayer, CATransform3DIsIdentity(plane.transform) else { continue }
             let target = parent.convert(element.layoutFrameInRoot, from: root)
             guard target != plane.frame else { continue }
@@ -307,12 +299,13 @@ final class LoomRustLayerPage {
             return layer
         }
         if kind == .media, let slot = reader.mediaSlot(frame.size) {
-            let layer = old ?? LoomLayer()
-            layer.bounds.size = frame.size
-            renderer.hostMedia(slot, layer)
-            (layer.hosted as? LoomHostedPlaybackLayer)?.tell({ [weak host] in host?.runtime }, as: id)
-            parts[key] = layer
-            return layer
+            guard slot.image.hasPrefix("frames:") else { return CALayer() }
+            let film = films[id] ?? LoomFramesLayer()
+            film.update(slot, size: frame.size, scale: renderer.scale, space: renderer.space, theme: renderer.theme)
+            film.setPlayable(host.playsMedia)
+            film.tell({ [weak host] in host?.runtime }, as: id)
+            films[id] = film
+            return film.layer
         }
         if kind == .text || kind == .picture, let leaf = reader.readLeaf(into: &style),
            let paint = renderer.leaf(host.textSystem, kind, style, leaf.font, leaf.foreground, frame.size, textFlags) { return paint }
