@@ -14,7 +14,7 @@ final class PaintTests: DesktopTextTestCase {
         XCTAssertEqual(try sizes(), [12])
         let day = try XCTUnwrap(screen.type.palette.colors["red"])
         screen.show(["loud": .bool(true)])
-        screen.wear(try Palette(file: nil, name: "Night"))
+        screen.wear(Palette(isDark: true))
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(try sizes(), [60])
         let picture = try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"]))), night = try XCTUnwrap(screen.type.palette.colors["red"])

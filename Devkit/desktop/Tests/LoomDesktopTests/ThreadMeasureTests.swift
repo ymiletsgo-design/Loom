@@ -64,7 +64,7 @@ final class ThreadMeasureTests: DesktopStageTextTestCase {
         var swaps = 0
         let deadline = Date().addingTimeInterval(120)
         repeat {
-            LoomTextShapers.current = LabelShaper(try XCTUnwrap(try? Palette(file: nil, name: "Day")))
+            LoomTextShapers.current = LabelShaper(try XCTUnwrap(Palette(isDark: false)))
             swaps += 1
             XCTAssertEqual(measured(layout(texts[swaps % texts.count])), expected[swaps % texts.count])
         } while group.wait(timeout: .now() + 0.0002) == .timedOut && Date() < deadline

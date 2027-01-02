@@ -142,13 +142,9 @@ final class DocumentMenuTests: DocumentMenuCase {
     }
 
     func testAnOpenMenuFollowsTheSystemTheme() throws {
-        let wasDark = SystemTheme.isDark
-        SystemTheme.isDark = false
-        defer { SystemTheme.isDark = wasDark }
         try open(page(actions), showingMenu: true)
         let opener = try XCTUnwrap(page.flatMap { Desktop.stage?.view(of: $0) })
         for dark in [true, false] {
-            SystemTheme.isDark = dark
             opener.theme = dark ? .dark : .light
             Desktop.window.followSystemTheme()
             draw()

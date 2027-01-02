@@ -27,12 +27,7 @@ extension Desktop {
     private static var appearance: PlatformObservation?
 
     static func followSystem() {
-        let application = Platform.current.application
-        SystemTheme.isDark = application.effectiveAppearance == .dark
-        appearance = application.observeAppearance {
-            SystemTheme.isDark = application.effectiveAppearance == .dark
-            windows.values.forEach { $0.followSystemTheme() }
-        }
+        appearance = Platform.current.application.observeAppearance { windows.values.forEach { $0.followSystemTheme() } }
         LoomStandardLibrary.reduceMotionSource = (
             current: { Platform.current.accessibility.reduceMotion },
             observe: { Platform.current.accessibility.observeDisplayOptions($0).cancel })

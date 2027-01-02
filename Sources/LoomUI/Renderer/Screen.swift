@@ -386,7 +386,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var theme: Palette { didSet { themeIdentity = theme.identity } }
     public private(set) lazy var themeIdentity = theme.identity
     public var keepsTheme = false
-    private var chosenTheme: (() throws -> Palette)?
     private var tokenState: Value?
     private lazy var openingMeta = document.openingMeta(state: state, environment: environment)
     private let shade: String?
@@ -544,7 +543,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (size, initialSize, opensRightToLeft, trust) = (parts.size, parts.size, parts.rightToLeft, parts.trust)
         origin = parts.origin
         (models, ownSounds) = (parts.models, parts.sounds)
-        (theme, chosenTheme, self.images, environment, clock) = (parts.theme, parts.chosenTheme, images, parts.environment, parts.clock)
+        (theme, self.images, environment, clock) = (parts.theme, images, parts.environment, parts.clock)
         shade = parts.background ?? document.meta["background"]?.asString
         (tooltips, type) = (Tooltips(clock), Typesetter(palette: theme, images: images))
         painter = Painter(type: type, images: images, document: document)
@@ -558,7 +557,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public convenience init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, images: Images? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
         let clock = Clock(), environment = Environment()
         environment.fallback = fallback
-        var parts = Parts(document: document, title: title, size: size, theme: try palette ?? Palette(file: nil, name: "Day"), images: images ?? Images(),
+        var parts = Parts(document: document, title: title, size: size, theme: palette ?? Palette(isDark: false), images: images ?? Images(),
                           environment: environment, libraries: clock.install(in: libraries, for: document), clock: clock)
         (parts.trust, parts.state, parts.rightToLeft) = (trust, state, rightToLeft)
         self.init(parts)
@@ -567,12 +566,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func change(_ animation: Double, _ body: (LoomRustSession) -> Void) {
         if animation > 0 { runtime.animateNextFlush(animation) }
         body(runtime)
-    }
-
-    public func followSystemTheme() {
-        guard let palette = try? chosenTheme?(), palette.isDark != theme.isDark else { return }
-        wear(palette)
-        requestHostFrame(212)
     }
 
     func wear(_ palette: Palette) {

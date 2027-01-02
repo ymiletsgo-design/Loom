@@ -39,7 +39,7 @@ extension Screen {
         let screenURL = options.screen
         let prelude = try Prelude.cached(options.prelude)
         let scenario = try fixture?.scenario ?? Scenario(options.mock, name: options.scenario)
-        let theme = try Self.palette(options, mockTheme: scenario.theme)
+        let theme = Palette(isDark: options.isDark(mockTheme: scenario.theme))
         let environment = Environment()
         environment.fallback = DefaultEnvironment(strings: scenario.strings.mapValues(\.text))
         let document = try fixture?.document ?? Self.load(options, prelude: prelude)
@@ -53,16 +53,10 @@ extension Screen {
         parts.state = scenario.state.merging(extra) { $1 }
         parts.updates = scenario.update
         (parts.rightToLeft, parts.background) = (scenario.rightToLeft, options.background)
-        parts.chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
         (parts.nativeControls, parts.isFixture) = (prelude.nativeControls, fixture != nil)
         parts.models = options.models
         parts.origin = mock
         self.init(parts)
         fixture?.prepare(runtime)
-    }
-
-    private static func palette(_ options: Options, mockTheme: String?) throws -> Palette {
-        if SystemTheme.isDark, let dark = try? Palette(file: options.theme, name: options.resolvedTheme(mockTheme: mockTheme, systemIsDark: true)) { return dark }
-        return try Palette(file: options.theme, name: options.resolvedTheme(mockTheme: mockTheme))
     }
 }

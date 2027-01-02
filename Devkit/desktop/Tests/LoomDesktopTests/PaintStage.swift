@@ -15,7 +15,7 @@ class PaintStage {
     var hasTransitions: Bool? { screen.hostedPage.map { $0.observe([.string("transitioning")])?.firstFlag == true } }
 
     init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 160), theme: String = "Day", paper: Ink? = nil, trust: LoomTrust? = nil, follows: Bool = false, visibleRowsOnly: Bool? = nil) throws {
-        let palette = try Palette(file: nil, name: theme)
+        let palette = Palette(isDark: theme == "Night")
         let document = try trust.map { try LoomCompiler.compile(source, trust: $0) } ?? LoomCompiler.compile(source)
         screen = try Screen(document: document, title: "", size: size, state: [:], palette: palette, trust: trust ?? .app)
         screen.clock.useRecordedTime()

@@ -60,36 +60,7 @@ public struct Face: Hashable {
     var flags: UInt32 { UInt32(features) << 16 | (tabular ? 8 : 0) }
 }
 
-public enum SystemTheme {
-    public static var isDark = false
-}
-
 public struct Palette {
-    private struct Entry: Decodable {
-        struct Font: Decodable {
-            let size: Double
-            let weight: String
-
-            init(from decoder: Decoder) throws {
-                var values = try decoder.unkeyedContainer()
-                size = try values.decode(Double.self)
-                weight = try values.decode(String.self)
-            }
-        }
-
-        let colors: [String: String]
-        let fonts: [String: Font]
-        let isDark: Bool
-    }
-
-    private struct Slot: Decodable {
-        let entry: Entry?
-
-        init(from decoder: Decoder) throws {
-            entry = try? Entry(from: decoder)
-        }
-    }
-
     private(set) var colors: [String: Ink]
     private(set) var fonts = LoomThemeFonts.styles
     private(set) var family = ""
@@ -115,26 +86,17 @@ public struct Palette {
         ("filledButton", "accent"), ("accentHighlight", "accent"), ("filledButtonHover", "accentHighlight"), ("filledButtonText", "accentText"),
     ]
 
-    public init(file: URL?, name: String) throws {
-        let entries = try file.map { try JSONDecoder().decode([String: Slot].self, from: Data(contentsOf: $0)).compactMapValues(\.entry) } ?? [:]
-        let entry = entries[name]
-        if entry == nil, let file { throw Failure("no theme \(name) in \(file.path); available: \(entries.keys.sorted().joined(separator: ", "))") }
-        let dark = entry?.isDark ?? (name == "Night" || name == "dark")
-        isDark = dark
-        colors = LoomThemeDefaults.colors(dark: dark).merging(Self.telegram.mapValues { dark ? $0.night : $0.day }) { $1 }.mapValues(Ink.init(rgba:))
-        if !dark {
+    public init(isDark: Bool) {
+        self.isDark = isDark
+        colors = LoomThemeDefaults.colors(dark: isDark).merging(Self.telegram.mapValues { isDark ? $0.night : $0.day }) { $1 }.mapValues(Ink.init(rgba:))
+        if !isDark {
             let background = Ink(rgb: 0xefeff3)
             colors["background"] = background
             colors["groupedBackground"] = background
         }
         #if os(macOS)
-        colors.merge(SystemColors.inks(dark: dark)) { $1 }
+        colors.merge(SystemColors.inks(dark: isDark)) { $1 }
         #endif
-        for (key, text) in entry?.colors ?? [:] {
-            guard let rgba = ColorRef.hexRGBA(text) else { throw Failure("bad color \(text) for \(key)") }
-            colors[key] = Ink(rgba: rgba)
-        }
-        for (key, font) in entry?.fonts ?? [:] { fonts[key] = (CGFloat(font.size), font.weight) }
         for (key, source) in Self.derived where colors[key] == nil { colors[key] = colors[source] }
     }
 

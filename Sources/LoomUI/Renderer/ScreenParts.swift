@@ -18,7 +18,6 @@ extension Screen {
         public var updates: [String: Value] = [:]
         public var rightToLeft = false
         public var background: String?
-        public var chosenTheme: (() throws -> Palette)?
         public var nativeControls: Set<NodeKind> = []
         public var isFixture = false
         public var models: LoomModelAssetSource?

@@ -25,7 +25,7 @@ final class HostTests: ScreenTestCase {
         """)
         let day = screen.type.palette, texts = try ["plain", "rich"].map { try element(screen, $0) }, frames = texts.map(\.frame)
         XCTAssertEqual(frames.map(\.height), [40, 40])
-        screen.wear(try Palette(file: nil, name: "Night"))
+        screen.wear(Palette(isDark: true))
         let picture = try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"]))), colors = ["accent", "red"]
         XCTAssertEqual(texts.map(\.frame), frames)
         XCTAssertEqual(try colors.map { try picture.holds(XCTUnwrap(screen.type.palette.colors[$0])) }, [true, true])
@@ -80,7 +80,7 @@ final class HostTests: ScreenTestCase {
         screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(screen.ink("card"), Ink(rgb: 0x000000))
-        screen.wear(try Palette(file: nil, name: "Night"))
+        screen.wear(Palette(isDark: true))
         XCTAssertEqual(screen.ink("card"), Ink(rgb: 0xffffff))
         XCTAssertEqual(screen.background, Ink(rgb: 0xffffff))
     }

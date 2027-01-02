@@ -7,8 +7,8 @@ import LoomNavigation
 @_spi(LoomDesktop) import LoomUI
 
 extension Palette {
-    public init(_ theme: LoomTheme) throws {
-        try self.init(file: nil, name: theme.isDark ? "Night" : "Day")
+    public init(_ theme: LoomTheme) {
+        self.init(isDark: theme.isDark)
         adopt(theme.colors.compactMapValues(Ink.init), fonts: theme.fontSizes)
         write(in: theme.fontFamily?.id ?? "", nativeFonts: theme.nativeFonts.mapValues(FontSpec.init)) { source, size, weight in
             guard let family = source == .host ? .current : theme.fontFamily, family != .system else { return nil }
@@ -138,7 +138,7 @@ extension Screen: LoomViewSurface {
 
     public func wear(_ theme: LoomTheme) {
         images.wear(theme)
-        if let palette = try? Palette(theme) { wear(palette) }
+        wear(Palette(theme))
         hostingView.flatMap(DesktopStage.holding)?.stirs?()
         RenderWindows.current.redraw(57)
     }
@@ -1036,7 +1036,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     static func shapeAgain() {
-        if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
+        LoomTextShapers.current = LabelShaper(Palette(isDark: false))
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()

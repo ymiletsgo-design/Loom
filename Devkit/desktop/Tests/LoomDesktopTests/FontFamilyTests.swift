@@ -26,7 +26,7 @@ final class FontFamilyTests: DesktopStageTextTestCase {
     }
 
     func testAFontThatAHostChoseKeepsItsFamilyOnTheWayToTheFace() throws {
-        let palette = try Palette(file: nil, name: "Day")
+        let palette = Palette(isDark: false)
         XCTAssertEqual(palette.face(FontSpec(LoomFont(face: LoomFontFace(name: "Fira Sans"), size: 17))).family, "Fira Sans")
         XCTAssertEqual(palette.face(FontSpec(.systemFont(ofSize: 17))).family, Palette.system)
         XCTAssertEqual(palette.face(FontSpec(.monospacedSystemFont(ofSize: 17, weight: .regular))).family, Palette.monospaced)
@@ -35,9 +35,9 @@ final class FontFamilyTests: DesktopStageTextTestCase {
     func testAStyleOfTheAppIsDrawnInItsOwnFont() throws {
         var theme = LoomTheme(colors: [:], isDark: false)
         theme.fontFamily = .serif
-        let plain = try Palette(theme), regular = try XCTUnwrap(LoomFont.named("Menlo-Regular", size: 11.5)), bold = try XCTUnwrap(LoomFont.named("CourierNewPS-BoldMT", size: 11.5))
+        let plain = Palette(theme), regular = try XCTUnwrap(LoomFont.named("Menlo-Regular", size: 11.5)), bold = try XCTUnwrap(LoomFont.named("CourierNewPS-BoldMT", size: 11.5))
         theme.nativeFonts = ["title": .systemFont(ofSize: 14, weight: .medium), "address": regular, "address.bold": bold]
-        let palette = try Palette(theme), half = "UQBmZSoDVqNkYIHyXwWOLkgW"
+        let palette = Palette(theme), half = "UQBmZSoDVqNkYIHyXwWOLkgW"
         let faces = [FontSpec(style: "address"), FontSpec(style: "address", weight: "bold"), FontSpec(style: "title"), FontSpec(style: "title", size: 20)].map(palette.face)
         XCTAssertEqual(faces, [Face(family: Palette.monospaced, size: 11.5, weight: 400), Face(family: Palette.monospaced, size: 11.5, weight: 700),
                                Face(family: Palette.system, size: 14, weight: 500), Face(family: Palette.serif, size: 20, weight: 600)])
@@ -63,7 +63,7 @@ final class FontFamilyTests: DesktopStageTextTestCase {
         }
         func screen(_ text: String) throws -> Screen { try Screen(document: LoomCompiler.compile(text), title: "", size: size, state: [:]) }
         func page(_ screen: Screen, _ theme: LoomTheme) throws -> Data {
-            screen.wear(try Palette(theme))
+            screen.wear(Palette(theme))
             let picture = try pictureData(screen, steps: [.wait(1)])
             XCTAssertTrue(screen.drawsRustPage)
             return picture
@@ -94,7 +94,7 @@ final class FontFamilyTests: DesktopStageTextTestCase {
             (nil, 20, "semibold"), ([:], 13, "regular"), (["body": (16, "bold")], 16, "bold"), ([:], 13, "regular"), (nil, 20, "semibold"),
         ] as [(LoomThemeIdentity.FontSizes?, Int, String)] {
             let theme = LoomTheme(colors: [:], fontSizes: sizes, isDark: false), exact = words(".font(size: \(points), weight: \"\(weight)\")")
-            XCTAssertEqual(try Palette(theme).face(FontSpec(style: "title")), Face(family: Palette.system, size: Double(points), weight: Palette.weight(weight)))
+            XCTAssertEqual(Palette(theme).face(FontSpec(style: "title")), Face(family: Palette.system, size: Double(points), weight: Palette.weight(weight)))
             XCTAssertEqual(try page(worn, theme), try page(screen(exact), theme), "\(points)")
             XCTAssertEqual(try picture(ink, theme), try picture(LoomPictureDrawing.Page(document: LoomCompiler.compile(exact)), theme), "\(points)")
         }
@@ -113,7 +113,7 @@ final class FontFamilyTests: DesktopStageTextTestCase {
         var pages: [Data] = [], pictures: [[UInt8]] = []
         for (points, accent, tables) in [(14, 0xff0000, 1), (14, 0x0000ff, 1), (28, 0x0000ff, 2), (28, 0xff0000, 2), (14, 0xff0000, 3)] as [(CGFloat, UInt32, Int)] {
             let theme = theme(points, accent)
-            screen.wear(try Palette(theme))
+            screen.wear(Palette(theme))
             for time in 1...3 {
                 screen.frame(size, scale: 1, time: Double(pages.count * 3 + time))
                 ink.prepare(state: [:], size: size, theme: theme)
@@ -156,7 +156,7 @@ final class FontFamilyTests: DesktopStageTextTestCase {
         XCTAssertEqual(unknown.frame.height, plain.frame.height, accuracy: 0.5)
         var spec = FontSpec(size: 15)
         spec.family = name
-        let face = try Palette(file: nil, name: "Day").face(spec)
+        let face = Palette(isDark: false).face(spec)
         XCTAssertEqual(face.family, name)
         XCTAssertGreaterThan(shapedWidth("Hello", face), 10)
     }

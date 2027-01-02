@@ -72,7 +72,7 @@ final class InlineImageInkTests: ScreenTestCase {
         XCTAssertEqual(frame(0), [day.colors["text"], day.colors["text"], day.colors["accent"], day.colors["red"], .clear, day.colors["link"]])
         screen.runtime.set("swap", .bool(true))
         XCTAssertEqual(frame(1), [day.colors["text"], day.colors["accent"], day.colors["text"], day.colors["red"], .clear, day.colors["link"]])
-        screen.wear(try Palette(file: nil, name: "Night"))
+        screen.wear(Palette(isDark: true))
         let night = screen.type.palette
         XCTAssertEqual(frame(2), [night.colors["text"], night.colors["accent"], night.colors["text"], night.colors["red"], .clear, night.colors["link"]])
     }

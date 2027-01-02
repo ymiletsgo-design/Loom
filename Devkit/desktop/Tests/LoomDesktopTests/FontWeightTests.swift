@@ -15,7 +15,7 @@ final class FontWeightTests: XCTestCase {
 
     func testEachWeightIsAsWideAsInCoreText() throws {
         prepareDesktopText()
-        let palette = try Palette(file: nil, name: "Day"), shaper = HostTextShaper()
+        let palette = Palette(isDark: false), shaper = HostTextShaper()
         for (design, slants) in [("default", [false, true]), ("rounded", [false, true]), ("serif", [false])] {
             for (name, weight) in Self.weights {
                 let face = palette.face(FontSpec(size: Self.size, weight: name, design: FontSpec.designCode(.string(design))))

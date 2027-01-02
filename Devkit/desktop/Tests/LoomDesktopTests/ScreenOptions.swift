@@ -9,7 +9,7 @@ struct Options {
 
     fileprivate var window: LoomDesktop.Options
     let screen: URL
-    private(set) var mock: URL?, prelude: URL?, theme: URL?
+    private(set) var mock: URL?, prelude: URL?
     private(set) var scenario: String?, screenThemeName: String?, explicitThemeName: String?
     private(set) var background: String?, title: String?
     var models: LoomModelAssetSource?
@@ -26,8 +26,8 @@ struct Options {
         return try JSONDecoder().decode([String: Defaults].self, from: Data(contentsOf: file))
     }
 
-    func resolvedTheme(mockTheme: String?, systemIsDark: Bool = false) -> String {
-        explicitThemeName ?? (mockTheme == "dark" ? "Night" : mockTheme == "light" ? "Day" : screenThemeName ?? (mockTheme == nil && systemIsDark ? "Night" : "Day"))
+    func isDark(mockTheme: String?) -> Bool {
+        ["Night", "dark"].contains(explicitThemeName ?? mockTheme ?? screenThemeName)
     }
 
     struct Defaults: Decodable {
@@ -51,14 +51,7 @@ struct Options {
             case "--prelude": prelude = URL(fileURLWithPath: value)
             case "--scenario": scenario = value
             case "--theme":
-                if let mark = value.range(of: ".json:", options: .caseInsensitive) {
-                    theme = URL(fileURLWithPath: String(value[..<mark.upperBound].dropLast()))
-                    explicitThemeName = String(value[mark.upperBound...])
-                } else if value.lowercased().hasSuffix(".json") {
-                    theme = URL(fileURLWithPath: value)
-                } else {
-                    explicitThemeName = value
-                }
+                explicitThemeName = value
             default: passed += [argument, value]
             }
         }
@@ -83,12 +76,11 @@ struct Options {
                 scenario = scenario ?? own.scenario
             }
             background = own.background
-            if theme == nil, explicitThemeName == nil, let name = own.theme { screenThemeName = name }
+            if explicitThemeName == nil, let name = own.theme { screenThemeName = name }
             if window.size == nil, let width = own.width, let height = own.height { window.size = CGSize(width: width, height: height) }
         }
         for file in [beside, file.deletingPathExtension().appendingPathExtension("mock.loom")] where mock == nil && FileManager.default.fileExists(atPath: file.path) { mock = file }
         prelude = prelude ?? find("prelude/prelude.loom") ?? find("prelude.loom")
-        theme = theme ?? find("theme/themes.json")
     }
 }
 

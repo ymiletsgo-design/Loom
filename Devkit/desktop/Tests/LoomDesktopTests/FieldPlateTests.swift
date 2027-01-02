@@ -7,7 +7,7 @@ import XCTest
 final class FieldPlateTests: XCTestCase {
     private func plates(_ controls: Set<NodeKind>) throws -> [Ink?] {
         let source = "state text = \"\"\nVStack { TextField(\"a\", text: $text) TextField(\"b\", text: $text).background(\"#ff0000\") SearchField(\"c\", text: $text) }"
-        let type = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images())
+        let type = Typesetter(palette: Palette(isDark: false), images: Images())
         let document = try LoomCompiler.compile(source), session = LoomLayoutSession(document: document, measurer: type, trust: .app)
         let painter = Painter(type: type, images: type.images, document: document), root = session.layout(in: CGSize(width: 300, height: 200))
         painter.nativeControls = controls
@@ -17,7 +17,7 @@ final class FieldPlateTests: XCTestCase {
     }
 
     func testAFieldOfTheAppHasNoBackgroundAsOnTheMac() throws {
-        let colors = try Palette(file: nil, name: "Day").colors, red = Ink(1, 0, 0), search = try plates([])[2]
+        let colors = Palette(isDark: false).colors, red = Ink(1, 0, 0), search = try plates([])[2]
         XCTAssertEqual(try plates([]), [colors["surface"], red, search])
         XCTAssertNotNil(search)
         XCTAssertEqual(try plates([.textField]), [nil, nil, search])

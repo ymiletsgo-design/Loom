@@ -57,7 +57,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
 
     private func open(_ source: String, _ size: CGSize, night: Bool) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        if night { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
+        if night { screen.painter.type.palette = Palette(isDark: true) }
         return screen
     }
 

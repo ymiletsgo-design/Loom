@@ -8,13 +8,13 @@ import AppKit
 
 final class PaletteTests: XCTestCase {
     private func packed(_ text: String) throws -> UInt32? {
-        try Palette(file: nil, name: "Day").ink(ColorRef(string: text))?.packed
+        Palette(isDark: false).ink(ColorRef(string: text))?.packed
     }
 
     #if os(macOS)
     func testSystemColoursAreThoseOfTheMac() throws {
         for (theme, name) in [("Day", NSAppearance.Name.aqua), ("Night", .darkAqua)] {
-            let palette = try Palette(file: nil, name: theme)
+            let palette = Palette(isDark: theme == "Night")
             for (token, color) in [("systemBlue", NSColor.systemBlue), ("systemTeal", .systemTeal), ("systemOrange", .systemOrange), ("systemYellow", .systemYellow)] {
                 var shown: NSColor?
                 try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance { shown = color.usingColorSpace(.sRGB) }
@@ -23,17 +23,11 @@ final class PaletteTests: XCTestCase {
             }
         }
     }
-
-    func testAThemeFileReplacesASystemColour() throws {
-        let file = temporaryFile(".json")
-        try Data(##"{"Mine": {"colors": {"systemOrange": "#102030"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
-        XCTAssertEqual(try Palette(file: file, name: "Mine").ink(.token("systemOrange"))?.packed, 0x1020_30ff)
-    }
     #endif
 
     func testThePaletteIsTheDefaultThemeInTheColoursOfTelegram() throws {
         for (name, theme, telegram) in [("Day", LoomTheme.light, ["background", "groupedBackground"]), ("Night", .dark, [])] {
-            let palette = try Palette(file: nil, name: name), shared = theme.colors.filter { !$0.key.hasPrefix("system") }
+            let palette = Palette(isDark: name == "Night"), shared = theme.colors.filter { !$0.key.hasPrefix("system") }
             let other = shared.filter { palette.colors[$0.key]?.packed != Ink($0.value)?.packed }.keys.sorted()
             XCTAssertEqual(other, telegram, name)
             XCTAssertEqual(palette.colors["overlay"]?.packed, name == "Day" ? 0x66 : 0x99)
@@ -68,7 +62,7 @@ final class PaletteTests: XCTestCase {
     }
 
     func testTokensResolveAgainstTheThemeAndLaterLayersWin() throws {
-        var palette = try Palette(file: nil, name: "Day")
+        var palette = Palette(isDark: false)
         palette.apply(tokens: [.record(LoomRecord(["red": .string("blue"), "card": .string("red"), "text": .string("nope@")])),
                                .record(LoomRecord(["card": .string("missing"), "red": .string("#010203")]))])
         XCTAssertEqual(palette.ink(.token("red"))?.packed, 0x0102_03ff)
@@ -76,8 +70,8 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(palette.ink(.token("text"))?.packed, 0x0000_00ff)
     }
 
-    func testFontFaceFollowsSharedPrecedenceAndThemeFileRejectsShortHex() throws {
-        let palette = try Palette(file: nil, name: "Day")
+    func testFontFaceFollowsSharedPrecedence() {
+        let palette = Palette(isDark: false)
         let digitsOverMono = palette.face(FontSpec(monospaced: true, digits: true))
         XCTAssertEqual(digitsOverMono.family, Palette.system)
         XCTAssertTrue(digitsOverMono.tabular)
@@ -86,17 +80,13 @@ final class PaletteTests: XCTestCase {
         let mono = palette.face(FontSpec(monospaced: true))
         XCTAssertEqual(mono.family, Palette.monospaced)
         XCTAssertFalse(mono.tabular)
-
-        let file = temporaryFile(".json")
-        try Data(##"{"Bad": {"colors": {"accent": "#123"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
-        XCTAssertThrowsError(try Palette(file: file, name: "Bad"))
     }
 
     func testTheFontChosenForTheAppReachesEveryStyleThatNamesNoFontOfItsOwn() throws {
         var theme = LoomTheme(colors: [:], isDark: false)
-        let plain = try Palette(theme)
+        let plain = Palette(theme)
         theme.fontFamily = .serif
-        let chosen = try Palette(theme), rounded = FontSpec(design: FontSpec.designCode("rounded")), app = FontSpec(design: FontSpec.designCode("app"))
+        let chosen = Palette(theme), rounded = FontSpec(design: FontSpec.designCode("rounded")), app = FontSpec(design: FontSpec.designCode("app"))
         let specs = [FontSpec(), FontSpec(style: "headline"), FontSpec(digits: true), FontSpec(monospaced: true), rounded, app]
         XCTAssertEqual(specs.map { chosen.face($0).family }, [Palette.serif, Palette.serif, Palette.serif, Palette.monospaced, Palette.rounded, Palette.system])
         XCTAssertEqual(specs.map { chosen.face($0).weight }, specs.map { plain.face($0).weight })

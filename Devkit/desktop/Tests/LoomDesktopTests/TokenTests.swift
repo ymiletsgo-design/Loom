@@ -105,7 +105,7 @@ final class TokenTests: DesktopTextTestCase {
             XCTAssertEqual(try chip(9).scale, reduced ? 1 : 0.6)
             XCTAssertEqual(try chip(9).opacity, 0)
             XCTAssertEqual(try hitToken(screen, CGPoint(x: 10, y: 10)), 2)
-            screen.wear(try Palette(file: nil, name: "Night"))
+            screen.wear(Palette(isDark: true))
             XCTAssertEqual(try chip(1, at: 0.07).scale < 1, !reduced)
             XCTAssertEqual(try chip(1).opacity, 1 - (try chip(9).opacity), accuracy: 0.001)
             let point = try chip(8)

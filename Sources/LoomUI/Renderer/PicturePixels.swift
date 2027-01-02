@@ -4,7 +4,7 @@ import LoomApp; import LoomCore
 import LoomUI
 
 final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContextPictureBackend {
-    private lazy var palette = try? Palette(file: nil, name: "Day")
+    private lazy var palette = Palette(isDark: false)
 
     static func show(_ image: LoomPixelImage, as id: UInt32, change: CGRect? = nil) -> Bool {
         let by = change ?? .zero
@@ -36,7 +36,7 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
     }
 
     func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
-        guard Thread.isMainThread, let palette, width > 0, height > 0, scale.isFinite, scale > 0 else { return nil }
+        guard Thread.isMainThread, width > 0, height > 0, scale.isFinite, scale > 0 else { return nil }
         if texts.count == 1, let text = texts.first, text.layout.editor == nil {
             let hosted = HostedText(text.layout, generation: 0, palette: palette), ink = Ink(text.color) ?? Ink(0, 0, 0)
             guard hosted.steps.count == 1, case let .letters(piece) = hosted.steps[0], !piece.span.text.isEmpty,
@@ -72,8 +72,7 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
 
     func image(of text: LoomHostTextLayout, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
         let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())
-        guard let palette = try? Palette(.light) else { return nil }
-        let hosted = HostedText(text, generation: 0, palette: palette)
+        let hosted = HostedText(text, generation: 0, palette: Palette(.light))
         return textPicture(hosted.rustSteps(at: CGPoint(x: -frame.minX, y: -frame.minY), current: Ink(0, 0, 0), covers: true), width, height, scale)
     }
 
@@ -84,8 +83,8 @@ final class PicturePixels: LoomEditorPictureBackend, LoomInkBackend, LoomContext
     }
 
     private func draw(_ scene: LoomInkScene, region: CGRect, scale: Double) -> PictureSheet.Result {
-        guard let session = scene.session, let handle = session.handle?.id, let palette = try? Palette(scene.theme) else { return .failed }
-        let images = Images()
+        guard let session = scene.session, let handle = session.handle?.id else { return .failed }
+        let images = Images(), palette = Palette(scene.theme)
         images.wear(scene.theme)
         images.inkPalette = palette
         let borrowsFonts = loom_ink_begin(), thread = Thread.current.threadDictionary, previous = thread[Images.inkKey]

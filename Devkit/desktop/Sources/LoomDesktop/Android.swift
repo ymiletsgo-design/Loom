@@ -10,7 +10,7 @@ private var screen: Screen?
 public func start() -> Bool {
     do {
         let data = try Data(contentsOf: URL(fileURLWithPath: "page.loomb"))
-        let theme = try Palette(file: nil, name: FileManager.default.fileExists(atPath: "dark") ? "dark" : "day")
+        let theme = Palette(isDark: FileManager.default.fileExists(atPath: "dark"))
         screen = try Screen(.init(document: Document(data: data), title: "", size: .zero, theme: theme,
             images: Images(), environment: Environment(nil), libraries: .standard, clock: Clock(runs: true)))
         if let page = screen?.leadPage() { loom_host_open_window(0, "Lab", 360, 800, false, false, page) }

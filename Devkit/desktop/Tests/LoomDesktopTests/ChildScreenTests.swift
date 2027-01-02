@@ -292,12 +292,14 @@ final class ChildScreenTests: DesktopTextTestCase {
 
     func testAnOpenChildTakesTheFontSizesOfItsNewParent() throws {
         let folder = try temporaryFolder()
-        let page = folder.appendingPathComponent("page.loom"), themes = folder.appendingPathComponent("themes.json")
+        let page = folder.appendingPathComponent("page.loom")
         try childCard.write(to: page, atomically: true, encoding: .utf8)
-        try ##"{"Day":{"colors":{},"fonts":{"body":[40,"regular"]},"isDark":false}}"##.write(to: themes, atomically: true, encoding: .utf8)
+        var large = Palette(isDark: false)
+        large.adopt([:], fonts: large.fonts.merging(["body": (40, "regular")]) { $1 })
         let source = "VStack(spacing: 0) { Text(\"Title\").id(\"title\") }.fillWidth()"
         func title(_ child: Screen) throws -> CGRect {
-            let window = try Screen(Options([page.path, "--theme", themes.path]))
+            let window = try Screen(Options([page.path]))
+            window.wear(large)
             window.embedded = { _ in child }
             draw(window)
             XCTAssertEqual(try frame("card", in: window).height, child.size.height)
@@ -320,14 +322,14 @@ final class ChildScreenTests: DesktopTextTestCase {
         draw(window)
         let light = (child.background, inner.background)
         child.runtime.set("taps", .int(3))
-        window.wear(try Palette(file: nil, name: "Night"))
+        window.wear(Palette(isDark: true))
         draw(window)
-        let dark = try Palette(file: nil, name: "Night")
+        let dark = Palette(isDark: true)
         XCTAssertNotEqual(child.background, light.0)
         XCTAssertEqual(child.background, dark.ink(.token("background")))
         XCTAssertEqual(inner.background, dark.ink(.token("accent")))
         XCTAssertEqual(child.runtime.value(of: "taps"), .int(3))
-        window.wear(try Palette(file: nil, name: "Day"))
+        window.wear(Palette(isDark: false))
         draw(window)
         XCTAssertEqual(child.background, light.0)
         XCTAssertEqual(inner.background, light.1)
@@ -335,7 +337,7 @@ final class ChildScreenTests: DesktopTextTestCase {
 
     func testAChildOpenedInADarkWindowIsDark() throws {
         let window = try make("Media(\"screen:child\").frame(width: 200, height: 80)"), child = try make("Rect()")
-        window.wear(try Palette(file: nil, name: "Night"))
+        window.wear(Palette(isDark: true))
         window.embedded = { _ in child }
         draw(window)
         XCTAssertEqual(child.background, window.background)

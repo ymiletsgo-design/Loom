@@ -48,7 +48,7 @@ final class RustHostedPageTests: XCTestCase {
 
     func testAThemeThatChangesReachesTheOpenRustPageOnce() throws {
         let source = "VStack { Text(\"Words\").font(\"body\").foreground(\"accent\") }.fillWidth().fillHeight().background(\"card\")"
-        let night = try Palette(file: nil, name: "Night"), serif = FontSpec(LoomFontFamily.serif.font(13, weight: .regular))
+        let night = Palette(isDark: true), serif = FontSpec(LoomFontFamily.serif.font(13, weight: .regular))
         let changes: [(String, (inout Palette) -> Void)] = [
             ("one color", { $0.adopt(["accent": Ink(1, 0, 0)], fonts: $0.fonts) }),
             ("one size", { $0.adopt([:], fonts: $0.fonts.merging(["body": (24, "regular")]) { $1 }) }),
@@ -119,7 +119,7 @@ final class RustHostedPageTests: XCTestCase {
         let page = try XCTUnwrap(screen.hostedPage?.handle), caret = try XCTUnwrap(screen.caret(session, 1..<1))
         screen.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
         screen.session.engine.rightToLeft = true
-        screen.wear(try Palette(file: nil, name: "Night"))
+        screen.wear(Palette(isDark: true))
         screen.frame(CGSize(width: 440, height: 240), scale: 2, time: 2)
         XCTAssertEqual(screen.session.engine.measurePage(screen.runtime, size).width, 150)
         XCTAssertEqual(screen.hostedPage?.handle, page)

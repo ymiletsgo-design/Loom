@@ -43,7 +43,7 @@ final class TypesetterTests: XCTestCase {
     private let face = Face(family: Palette.system, size: 14, weight: 400)
 
     private func labelShaper() throws -> LabelShaper {
-        let shaper = LabelShaper(try Palette(file: nil, name: "light")), previous = LoomTextShapers.current
+        let shaper = LabelShaper(Palette(isDark: false)), previous = LoomTextShapers.current
         LoomTextShapers.current = shaper
         addTeardownBlock { LoomTextShapers.current = previous }
         return shaper

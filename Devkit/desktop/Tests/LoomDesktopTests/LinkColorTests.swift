@@ -5,11 +5,10 @@ import XCTest
 
 final class LinkColorTests: DesktopTextTestCase {
     private func shows(_ ink: Ink, _ text: String, theme: [String: String]) throws -> Bool {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        try JSONSerialization.data(withJSONObject: ["Night": ["colors": theme, "fonts": [String: Any](), "isDark": true] as [String: Any]]).write(to: file)
+        var night = Palette(isDark: true)
+        night.adopt(theme.compactMapValues { ColorRef.hexRGBA($0).map(Ink.init(rgba:)) }, fonts: night.fonts)
         let document = try LoomCompiler.compile("VStack { \(text).font(size: 60, weight: .heavy) }")
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:], palette: Palette(file: file, name: "Night"))
+        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:], palette: night)
         return try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"]))).holds(ink)
     }
 
@@ -31,7 +30,7 @@ final class LinkColorTests: DesktopTextTestCase {
 
     func testAThemeWithoutALinkColorUsesTheAccent() throws {
         XCTAssertTrue(try shows(Ink(rgb: 0x2ea6ff), "Text(\"a [M](c)\").markdown()", theme: ["accent": "#2ea6ff"]))
-        let day = try Palette(file: nil, name: "Day")
+        let day = Palette(isDark: false)
         XCTAssertEqual(day.ink(.token("link")), day.ink(.token("accent")))
     }
 }

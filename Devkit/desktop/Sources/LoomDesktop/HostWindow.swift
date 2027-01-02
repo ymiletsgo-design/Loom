@@ -59,10 +59,7 @@ final class HostWindow: LoomRenderWindow {
     var flights: Flights? { screen?.flights }
 
     func followSystemTheme() {
-        perform {
-            screen?.followSystemTheme()
-            menu?.followTheme()
-        }
+        perform { menu?.followTheme() }
     }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {

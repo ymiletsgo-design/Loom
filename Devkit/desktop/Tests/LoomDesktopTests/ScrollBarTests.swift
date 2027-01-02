@@ -56,7 +56,7 @@ final class ScrollBarTests: ScreenTestCase {
     func testTheSkinUsesThePaletteForMissingColorsAndCombinesAlphaWithFade() throws {
         var style = LoomScrollIndicator.Style(width: 8, radius: 2, inset: 4, day: nil, night: nil, hold: 1, fade: 1)
         for theme in ["Day", "Night"] {
-            let palette = try Palette(file: nil, name: theme)
+            let palette = Palette(isDark: theme == "Night")
             let text = palette.ink(.token("text"), "text").faded(0.35)
             let previousInk = LoomColor.loomSRGB(red: text.r, green: text.g, blue: text.b, alpha: text.a)
             let previous = LoomScrollIndicator.Style(width: LoomScroller.width, radius: LoomScroller.width / 2, inset: LoomScroller.inset, day: previousInk, night: previousInk)
