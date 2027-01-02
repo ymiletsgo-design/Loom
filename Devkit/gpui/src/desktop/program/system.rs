@@ -123,6 +123,9 @@ impl Page {
                     self.send(&[Input::Int(commands::SOURCE), Input::Int(slot.into()), Input::Int(generation as i64), Input::Bool(reduces_motion)]);
                 }
             }
+            if earlier.reduces_transparency != reduces_transparency {
+                self.set("env.reduceTransparency", Input::Bool(reduces_transparency));
+            }
             self.changed();
         }
         if earlier.is_dark != is_dark

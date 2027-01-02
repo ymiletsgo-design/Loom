@@ -526,6 +526,20 @@ fn an_open_page_reads_the_system_motion_setting_on_every_change() {
 }
 
 #[test]
+fn an_open_page_reads_the_system_transparency_setting_on_every_change() {
+    let source = r#"Rect().fill(.blue).fillWidth().fillHeight().onTap { emit("opaque", env.reduceTransparency) }"#;
+    let (heard, _) = film(source, [100., 40.], |index, page| {
+        match index {
+            0 | 2 | 4 => page.follow_system(System { reduces_transparency: index != 2, ..System::default() }),
+            1 | 3 | 5 => click(page, 50., 20.),
+            _ => return false,
+        }
+        true
+    });
+    assert_eq!(heard, ["opaque Bool(true)", "opaque Bool(false)", "opaque Bool(true)"]);
+}
+
+#[test]
 fn a_click_opens_a_search_field_and_tab_leaves_it() {
     let source = r#"
         state query = ""
