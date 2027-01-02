@@ -73,9 +73,12 @@ impl Sweep {
     }
 
     fn local(&self, shape: &NavShape) -> Local {
-        let (cosine, sine) = (f64::from(shape.cosine), f64::from(shape.sine));
         let (x, z) = (self.start[0] - f64::from(shape.x), self.start[1] - f64::from(shape.z));
         let [dx, dz] = self.delta;
+        if shape.kind == NavShapeKind::Circle {
+            return Local { x, z, dx, dz };
+        }
+        let (cosine, sine) = (f64::from(shape.cosine), f64::from(shape.sine));
         Local {
             x: x * cosine - z * sine,
             z: x * sine + z * cosine,
