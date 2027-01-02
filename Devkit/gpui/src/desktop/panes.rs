@@ -5106,6 +5106,57 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_secret_code_reaches_the_host_of_its_page() {
+        const FIELD: &str = "state sent = 0\nCodeField(count: 4).secretField(\"code\").id(\"code\").fillWidth().fillHeight()HANDLER";
+        const HANDLER: &str = ".onTap { sent = sent + 1; emit(\"sent\") }";
+        for (hosted, handler) in [(false, ""), (false, HANDLER), (true, ""), (true, HANDLER)] {
+            two(|cx, _, _| {
+                let field = FIELD.replace("HANDLER", handler);
+                let pages = if hosted { vec![page_of(7, OUTER), page_of(8, &field)] } else { vec![page_of(7, &field)] };
+                let page = *pages.last().unwrap();
+                HELD.set(if hosted { vec![(7, "inner", page)] } else { Vec::new() });
+                open_pages(cx, &[(7, pages[0])]);
+                let window = handle(7).unwrap();
+                cx.update_window(window, |_, _, _| {
+                    loom_host_select_window(7);
+                    window::ACTIVE.set(true);
+                    loom_host_select_window(0);
+                }).unwrap();
+                cx.update_window(window, |_, _, _| {
+                    loom_host_select_window(7);
+                    program::led_pages().last().unwrap().focus_field("code", false);
+                    loom_host_select_window(0);
+                }).unwrap();
+                draw(cx, window);
+                TOLD.take();
+                let host = if hosted { 8 } else { 7 };
+                let handed = || {
+                    let named = b"\0\0\0\0\x04\0\0\0code\x04\0\0\0";
+                    let told = TOLD.take();
+                    told.iter().filter_map(|(at, told)| {
+                        let (head, code) = told.split_last_chunk::<4>()?;
+                        head.ends_with(named).then(|| (*at, String::from_utf8_lossy(code).into_owned()))
+                    }).collect::<Vec<_>>()
+                };
+                for digit in ["7", "3", "9"] {
+                    type_letter(cx, window, digit);
+                }
+                assert_eq!(handed(), [], "{hosted} {handler:?}");
+                type_letter(cx, window, "1");
+                assert_eq!(handed(), [(host, "7391".to_owned())], "{hosted} {handler:?}");
+                cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("8264".into())));
+                press_key(cx, window, "ctrl-v");
+                draw(cx, window);
+                assert_eq!(handed(), [(host, "8264".to_owned())], "pasted whole {hosted} {handler:?}");
+                assert_eq!(taps(page).is_some_and(|sent| sent.contains('2')), !handler.is_empty());
+                HELD.take();
+                close(cx, window);
+                assert!(pages.iter().all(|&page| loom_bridge::loom_bridge_free(page)));
+            });
+        }
+    }
+
+    #[test]
     fn each_refused_condition_leaves_the_pointer_free() {
         two(|cx, _, _| {
             let (pages, window) = lock_over(cx, GAME, true);

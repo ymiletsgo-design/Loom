@@ -938,10 +938,14 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
         let is_seated = live.is_led_in_window();
         if live.display_link || is_seated { live.page.submit_fields(&mut outcome, surface, &mut live.metrics).ok()?; }
         if is_seated {
-            for (_, report) in &outcome.reports {
-                if let Report::Secret(name, text) = report { live.keep_secret(name, text)?; }
+            for (at, report) in &outcome.reports {
+                match report {
+                    Report::Secret(name, text) => live.keep_secret(name, text)?,
+                    Report::Submit(code) => if let Some(name) = live.page.secret_name(*at) { live.keep_secret(&name, code)? },
+                    _ => {}
+                }
             }
-            outcome.reports.retain(|(_, report)| !matches!(report, Report::Secret(..)));
+            outcome.reports.retain(|(_, report)| !matches!(report, Report::Secret(..) | Report::Submit(_)));
         }
         let tells_time = live.page.host_holds_focus();
         outcome.reports.retain(|(at, report)| match report {
