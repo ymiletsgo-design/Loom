@@ -1,6 +1,6 @@
 # Loom3D
 
-How Loom runs `Scene3D { … }`: installation, the node model, the renderer, the clock and input, composite transforms, `Panel3D`, terrain and the trust limits.
+How Loom runs `Scene3D { … }`: installation, the node model, the renderer, the clock and input, `Panel3D`, terrain and the trust limits.
 Read it when a 3D document renders, costs or reacts differently than expected, or when you embed Loom3D in a host. The syntax (`Scene3D`, `Mesh`, `Light`, `Voxels`, `Terrain`, `Panel3D`, `g3d.*`) is in the [scene3d](../Sources/LoomCompiler/Docs/scene3d.md) topic (`loomc docs scene3d`).
 
 Related pages: [Loom3D physics](loom3d-physics.md) (`.body3d`, `.joint3d` and the solver), [3D models](3d-models.md) (`Model`, skeletal animation, glTF), [Game core](game-core.md) (fixed-step loop, collision layers, follow camera rig, navmesh, custom physics), [Physics in Loom](physics.md) (deformables, fields, events).
@@ -35,7 +35,7 @@ The cars move with `.move` on the scene clock, so the document does no work per 
 ## Installation and isolation
 
 - `rust/scene-3d` runs the scene inside the Rust page on every system. `Loom3D` is a SwiftPM target in this package that depends on LoomCore, LoomUI and LoomModelPayload. A host that wants 3D links it and calls `Loom3D.install()` once at launch, which gives the pages of a Mac their `g3d` calls and model payloads. The page itself takes keys and pointer events to the scene. A scene creates a physics world only when a node has `.body3d`.
-- LoomCore knows only data: `PropKey.scene3d` (the camera, background and fog record of a `Scene3D(camera:)`) and `PropKey.node3d` (one record per node), stored in `Style`'s rare effects box; the `g3d` library declaration, whose pure functions forward to `LoomStandardLibrary.pluginQueries` (empty until Loom3D installs them); and a `voxels` top-level declaration in the compiler. Documents without 3D decode and run exactly as before.
+- LoomCore knows only data: `PropKey.scene3d` (the camera, background and fog record of a `Scene3D(camera:)`) and `PropKey.node3d` (one record per node), stored in `Style`'s rare effects box; the `g3d` library declaration, whose calls the scene itself answers (`rust/render/src/scene_pictures/world.rs`); and a `voxels` top-level declaration in the compiler. Documents without 3D decode and run exactly as before.
 - Layout and the renderer stop at a `Scene3D`: layout gives it the proposed size and doesn't visit its children, and the renderer doesn't walk them, so 3D nodes are elements without frames or layers. The cost for other documents is one node-kind comparison in each.
 - `.name(args)` (an enum case with arguments) compiles to a record `["case": "name", "_0": first positional, label: value…]`, which cameras, materials and terrain sources use.
 
@@ -68,25 +68,15 @@ The cars move with `.move` on the scene clock, so the document does no work per 
 - `on key(code, down)` comes from the view's key events; a document with key handlers takes focus when its scene is clicked. `on tap3d(id, x, y, z)` comes from a ray through the click: mesh bounds in local space, terrain surface intersections, and the ground plane `y = 0` when nothing is hit.
 - **Watchdog.** `on fixedTick` has a time budget. When it is far over the budget once or over it eight times in a row, the document's physics logic freezes and a diagnostic names the time.
 
-## Composite transforms
-
-Several plugins can run in one view, so a view can be a Loom2D body, sit in a `Panel3D` and run `.animation` at once.
-
-- Each plugin declares `needs` (`.transforms` for layer transforms, `.hitMapping` for taps and hover), a `transformOrder` (Loom2D bodies 100) and whether it `ownsPose` (a body owns `.offset` and `.rotation`, which only seed it).
-- A `LoomTransformComposer` is built only when some plugin needs transforms or hit mapping. Without one, stack culling and the renderer are unchanged; the renderer's only extra cost is one nil check per `applyTransform`.
-- The final transform is `local · contribution(order 100) …` (Core Animation concatenation order: local first). `local` is the element's scale, rotation3D and matrix, plus offset and rotation when no contributing plugin owns the pose. Plugins that write transforms every frame call `LoomView.composedTransform(element, from: self, t)`, which substitutes their fresh value and asks the other transform plugins for theirs.
-- `.animation` on an element with a contribution is tweened by the composer (matrix entries interpolated with the element's curve: named timings, cubic béziers and springs), not by a Core Animation animation, so per-frame writes keep working.
-- Hit testing maps the point through the inverse of the composed transform about the element's centre: affine transforms by the 2×2 inverse, projective ones by solving the plane homography (a point behind the camera misses).
-
 ## Panels
 
 `Panel3D(.layers | .texture, width:, depth:)` places ordinary Loom views in a scene.
 
 - It compiles to a `zstack` with a `node3d` record (`kind: "panel"`; only position, rotation, scale, move, spin, tag, visible, shadows and material are taken as 3D modifiers) and a `panel3d` record (mode, width, depth). A `Scene3D` that contains panels is marked, so layout and the renderer look for panels only in those scenes.
 - Layout sizes each panel with a proposal of 320 × ∞ and places it at the scene's origin; the renderer walks panels (not other 3D nodes) into the scene's layer.
-- After every camera update each panel gets `viewport · viewProj · world · diag(u, −u, u)` (u = world units per point) as a `CATransform3D` about the layer's centre.
+- After every camera update each panel gets `viewport · viewProj · world · diag(u, −u, u)` (u = world units per point) as a projective transform about the layer's centre. A tap is mapped back through it onto the panel's plane, and a point behind the camera misses.
 - **`.layers`** panels are pictures in the scene too, without light, shadows and fog. A mesh in front of one covers it.
-- **`.texture`** panels draw their layers with `CALayer.render(in:)` into one of two `IOSurface`s per panel (ping-pong, so the GPU never reads the one being written), wrapped as `MTLTexture`s without a copy. A panel is redrawn when something inside it changed, and from the presentation tree for 0.45 s after, so toggles and presses animate. Total texture memory is capped (8 / 32 / 64 MB by trust) by lowering the scale, down to a quarter of a pixel per point; a panel that still does not fit is not drawn. Each panel is one draw of a unit card with the scene's lighting, shadows (it also casts into the shadow map) and fog; `.material(.unlit)` turns lighting off. Taps use the same projective mapping as `.layers` panels.
+- **`.texture`** panels are pictures that the host paints from their views. Total texture memory is capped (8 / 32 / 64 MB by trust) by lowering the scale, down to a quarter of a pixel per point; a panel that still does not fit is not drawn. Each panel is one draw of a unit card with the scene's lighting, shadows (it also casts into the shadow map) and fog; `.material(.unlit)` turns lighting off. Taps use the same projective mapping as `.layers` panels.
 - A `Physics` container inside a panel is a surface in 3D: body transforms compose under the panel's projection, and pointer input is mapped back through it. A `Scene3D` inside a body moves with its layer, and `tap3d` maps through it the same way.
 
 ## Terrain
