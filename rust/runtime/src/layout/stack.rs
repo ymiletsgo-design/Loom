@@ -159,7 +159,7 @@ impl<M: Measurer> Pass<'_, M> {
             if node.has(bit::PENDING) || !same_size(node.frame, frame) {
                 self.place(c, frame);
             } else if node.frame.x != frame.x || node.frame.y != frame.y {
-                self.mark_moved(c, frame.x, frame.y);
+                self.mark_moved(c);
                 self.put(c, frame);
             }
             y += frame.height + spacing;

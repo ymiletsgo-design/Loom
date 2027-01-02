@@ -59,16 +59,6 @@ struct Settling {
     depth: usize,
 }
 
-const MOVED_LIMIT: usize = 32;
-
-#[derive(Default)]
-pub struct Moves {
-    pub elements: Vec<u32>,
-    pub overflowed: bool,
-    pub shifted: bool,
-    recorded: bool,
-}
-
 pub struct Layout {
     pub tree: Tree,
     pub scale: f64,
@@ -90,7 +80,6 @@ pub struct Layout {
     pub list_walks: usize,
     pub rows_resized: bool,
     pub settles_rows: bool,
-    pub moves: Moves,
     pub measures_per_view: usize,
     pub least_pass_limit: usize,
     pub(super) active_v: Option<(u32, f64)>,
@@ -138,7 +127,6 @@ impl Default for Layout {
             list_walks: 0,
             rows_resized: false,
             settles_rows: false,
-            moves: Moves::default(),
             measures_per_view: 64,
             least_pass_limit: 16_384,
             active_v: None,
@@ -315,13 +303,6 @@ impl Layout {
             (self.top_down, self.baseline_depth) = (true, 0);
         }
         previous
-    }
-
-    pub fn record_moves(&mut self) {
-        self.moves.elements.clear();
-        self.moves.overflowed = false;
-        self.moves.shifted = false;
-        self.moves.recorded = true;
     }
 
     fn start_pass(&mut self) {
@@ -524,23 +505,8 @@ impl Layout {
         1 + self.children(e).iter().map(|&c| self.count_views(c)).sum::<usize>()
     }
 
-    pub(super) fn note_move(&mut self, e: u32, x: f64, y: f64) {
-        if !self.moves.recorded {
-            return;
-        }
-        let frame = self.n(e).frame;
-        if frame.x != x || frame.y != y {
-            self.moves.shifted = true;
-        }
-        if self.moves.elements.len() < MOVED_LIMIT {
-            self.moves.elements.push(e);
-        } else {
-            self.moves.overflowed = true;
-        }
-    }
-
     #[inline(always)]
-    pub(super) fn mark_moved(&mut self, e: u32, x: f64, y: f64) {
+    pub(super) fn mark_moved(&mut self, e: u32) {
         self.move_count += 1;
         let old = self.n(e).frame;
         if let Some(places) = self.left_places.as_mut() {
@@ -550,7 +516,6 @@ impl Layout {
                 self.arrived.push(e);
             }
         }
-        self.note_move(e, x, y);
         self.m(e).bits |= bit::MOVED;
         self.touch(e);
     }
@@ -1317,7 +1282,7 @@ impl<M: Measurer> Pass<'_, M> {
             {
                 self.rows_resized = true;
             }
-            self.mark_moved(e, frame.x, frame.y);
+            self.mark_moved(e);
         }
         if !self.n(e).has(bit::PENDING)
             && same_size(old, frame)

@@ -73,24 +73,6 @@ impl Layout {
         }
     }
 
-    pub fn revisit_rows(&mut self, c: u32, lo: f64, hi: f64) -> bool {
-        let rows = self.rows(c);
-        let count = rows.count();
-        if !self.n(c).has(bit::DEFERRED) || rows.offsets.len() != count || rows.heights.len() != count {
-            return false;
-        }
-        let kids = self.n(c).kids;
-        let shown = (0..kids.len()).any(|k| {
-            let row = self.id(kids, k);
-            let i = self.n(row).row as usize;
-            self.n(row).has(bit::NEEDS) && i < count && !self.is_outside(row, i, c, Band { lo, hi })
-        });
-        if shown {
-            self.invalidate(c);
-        }
-        shown
-    }
-
     pub fn capture_grid_anchor(&mut self, c: u32, editing: bool) {
         let rows = self.rows(c);
         let count = rows.count();

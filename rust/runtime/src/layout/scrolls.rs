@@ -141,9 +141,6 @@ impl Layout {
             }
         }
         if old != target {
-            if old.x != target.x || old.y != target.y {
-                self.note_move(c, target.x, target.y);
-            }
             self.put(c, target);
             self.m(c).bits |= bit::MOVED;
             self.touch(c);
@@ -158,7 +155,6 @@ impl Layout {
         }
         self.mark_deferred(c);
         if old.x != target.x || old.y != target.y {
-            self.note_move(c, target.x, target.y);
             self.put(c, Frame { x: target.x, y: target.y, ..old });
             self.m(c).bits |= bit::MOVED;
             self.touch(c);
