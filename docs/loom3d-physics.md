@@ -74,7 +74,7 @@ Every hull is closed: each edge belongs to exactly two sides. Nearly flat corner
 3. **Solve** (soft step). See [Solver](#solver).
 4. **Finalize.** Positions and rotations are written back from the solver's deltas. Sleep timers are updated. A body whose tight box, enlarged by the 2 cm speculative distance, no longer fits in its fat box enlarges its tree leaf, so anything near enough for a contact has its pair in the next step. A body that moved too far in the step is marked fast for continuous collision instead.
 5. **Continuous.** Fast bodies are swept against static shapes (and bullets against dynamic ones too) by conservative advancement on GJK distance. A shape that already touches the obstacle at the start is swept again at 0.7 of its size around its middle, then at 0.7 of that and so on down to a fiftieth, so that a body held at one corner can't swing through a thin wall. A sphere around the centre of mass can't swing and is left out. A hit moves the body back to the time of impact, and its fat box is tested in the same way, so that the next step has a contact at the surface.
-6. **Sleep.** Union-find islands over touching contacts and joints. An island sleeps when every body in it has been slower than 0.05 m/s for 0.5 s. A running motor keeps its island awake, and so does a moving kinematic body that touches it or is joined to it. A kinematic body that starts to move, or any body that `setTransform` moves, wakes the bodies that touch it or are joined to it.
+6. **Sleep.** Union-find islands over touching contacts and joints. An island sleeps when every body in it has been slower than 0.05 m/s for 0.5 s. A running motor keeps its island awake, and so does a moving kinematic body that touches it or is joined to it. A kinematic body that starts to move, or any body that `set_transform` moves, wakes the bodies that touch it or are joined to it.
 
 A step with nothing awake returns after the pair update.
 
@@ -98,7 +98,7 @@ The contact pass reads each shape's current tight world bounds. The physics step
 
 The solver is Box2D v3's soft step, in 3D.
 
-- **Bodies** are split into a hot `P3BodyState` (64 bytes: velocity plus flags, angular velocity, position delta, and rotation delta as a quaternion; all the contact solver reads) and a cold `P3BodySim` (pose, mass, local and world inverse inertia, damping, the sleep timer, shape and joint lists).
+- **Bodies** are split into a hot `BodyState` (64 bytes: velocity plus flags, angular velocity, position delta, and rotation delta as a quaternion; all the contact solver reads) and a cold `BodySim` (pose, mass, local and world inverse inertia, damping, the sleep timer, shape and joint lists).
 - **Sub-steps.** Each sub-step runs integrate velocities (gravity, force, torque and damping, with linear and angular speed clamps) → warm start → solve with bias → integrate positions → relax. A restitution pass follows, with a 1 m/s threshold.
 - **Softness.** Contact hertz is 30, capped at a quarter of the sub-step rate, with damping ratio 10. Contacts against static bodies are twice as stiff. Push-out is capped at 3 m/s.
 - **Friction** is patch friction at the manifold centroid: two tangent rows clamped to a disc of μ·ΣλN, plus a twist row clamped by μ·ΣλN·(mean point radius). The first tangent follows the last friction impulse, so warm starting keeps its direction.
@@ -112,33 +112,33 @@ The pool of threads (`rust/physics/src/workers.rs`) splits a stage into numbered
 
 | Stage | Runs threaded from |
 |---|---|
-| Solve | `parallelSolveBundles` bundles (default 512) |
+| Solve | `parallel_solve_bundles` bundles (default 512) |
 | Collide | 256 contacts |
-| Pairs | 256 moved proxies |
+| Pairs | 512 moved proxies |
 | Finalize | 4096 awake bodies |
-| Continuous collision | 32 fast bodies |
+| Continuous collision | 512 fast bodies |
 
 Barrier cost grows with machine load, so small worlds stay on one thread. Parallel stages write only to their own slots, and side effects (contact creation and destruction, events, tree moves) are applied serially in a fixed order. Results are bit-identical for any thread count (`same_result_for_any_thread_count` in `rust/physics/tests/world_tests.rs`).
 
 ## Memory
 
-- Every buffer is a `P3Buffer`: a contiguous arena that doubles when a count first passes its capacity and is then reused by every step. There are no classes, ARC traffic or existentials in the step; per-worker narrowphase scratch arenas (`P3Scratch`) are allocated once per world.
-- A world that reaches 512 contacts keeps a list of the contacts of every body (`P3ContactEnds`) until it has fewer than 256. Removing a body, `visitTouching` and a joint between two bodies then go through that list instead of all contacts, in the same order. A body that has more than 1/16 of all contacts, and every smaller world, still scans them all.
+- Buffers are `Vec`s that keep their capacity from step to step, and each worker has its own narrowphase scratch, made once with the world.
+- A world that reaches 512 contacts keeps a list of the contacts of every body (`ContactEnds`) until it has fewer than 256. Removing a body, `visit_touching` and a joint between two bodies then go through that list instead of all contacts, in the same order. A body that has more than 1/16 of all contacts, and every smaller world, still scans them all.
 - Steps make no allocations once the world has reached its peak contact count (`no_allocations_once_warm` in `rust/physics/tests/world_tests.rs`).
 
 ## Trust budgets and watchdog
 
-`P3WorldDef.limits` is a `P3Limits`:
+`WorldDef.limits` is a `Limits`:
 
-| Trust | Bodies | Joints | Triangles | Hull points | Step budget | Events per step | Workers (in Loom3D) |
-|---|---|---|---|---|---|---|---|
-| `.untrusted` | 200 | 100 | 2000 | 32 | 2 ms | 16 | 1 |
-| `.user` | 1000 | 1000 | 20 000 | 64 | 4 ms | 64 | 2 |
-| `.app` (default) | 16 000 | 8000 | 200 000 | 64 | 8 ms | 256 | 4 (`P3WorldDef.workers` default) |
+| Trust | Bodies | Joints | Triangles | Hull points | Step budget | Events per step |
+|---|---|---|---|---|---|---|
+| `Limits::UNTRUSTED` | 200 | 100 | 2000 | 32 | 2 ms | 16 |
+| `Limits::USER` | 1000 | 1000 | 20 000 | 64 | 4 ms | 64 |
+| `Limits::APP` (default) | 16 000 | 8000 | 200 000 | 64 | 8 ms | 256 |
 
-- Input is checked: a body definition, shape offset or material value, hull or mesh vertex, or joint anchor or axis that is not finite or exceeds 10¹² in magnitude is refused, as is a non-finite or non-positive radius or half extent, and a refused `createBody`, `addShape` or `createJoint` returns -1 and sets `lastAdmissionError`; velocities, forces, impulses and transforms set later with such values are ignored; extents are clamped to `maxExtent`; density is clamped to 0.001…1000, friction to 0…10 and restitution to 0…`maxRestitution`; joint limits and motor values are clamped.
-- Independent of trust, a world holds at most 2²² shapes, creates no contact past 2²², and keeps each polytope geometry buffer under 2²⁴ rows. `P3WorldDef` is validated whenever it is set: a world number that is not finite or exceeds 10¹² in magnitude falls back to its default and the others are clamped, `workers` to 1…64, and the body, joint, triangle, hull-point, extent, restitution and event limits to at most their `.app` values.
-- `P3Watchdog` measures every step. After `watchdogSteps` (60) consecutive steps over the budget it pauses the world: `step` returns at once until `watchdog.resume()`. Tests inject a clock (`watchdog.clock`).
+- Input is checked: a body definition, shape offset or material value, hull or mesh vertex, or joint anchor or axis that is not finite or exceeds 10¹² in magnitude is refused, as is a non-finite or non-positive radius or half extent, and a refused `create_body`, `add_shape` or `create_joint` returns -1 and sets `last_admission_error`; velocities, forces, impulses and transforms set later with such values are ignored; extents are clamped to `max_extent`; density is clamped to 0.001…1000, friction to 0…10 and restitution to 0…`max_restitution`; joint limits and motor values are clamped.
+- Independent of trust, a world holds at most 2²² shapes, creates no contact past 2²², and keeps each polytope geometry buffer under 2²⁴ rows. `WorldDef` is validated whenever it is set: a world number that is not finite or exceeds 10¹² in magnitude falls back to its default and the others are clamped, `workers` to 1…64, and the body, joint, triangle, hull-point, extent, restitution and event limits to at most their `Limits::APP` values.
+- `Watchdog` measures every step. After `watchdog_steps` (60) consecutive steps over the budget it pauses the world: `step` returns at once until `watchdog.resume()`. Tests pass their own clock to `step_with_clock`.
 
 ## Loom3D integration
 
@@ -146,9 +146,9 @@ Barrier cost grows with machine load, so small worlds stay on one thread. Parall
 
 - **Data.** `.body3d` and `.joint3d` compile into the node's `node3d` record as `body` (a record) and `joints` (a list), and `Scene3D(gravity:)` into the `scene3d` record, so physics needs no extra property keys. A node is re-synced only when those fields change.
 - **Sync.** After a render that changed the scene, bodies are created for new nodes (from the node's world position and rotation; the world scale goes into the shape sizes), recreated when their `body` record or mesh changed, and destroyed when their nodes are gone or hidden (joints of bodies tied to them wait to be rebuilt). Static bodies follow their node; pending joints are built once their `to:` ids resolve. A `Group` body gets one shape per mesh below it, each with its transform relative to the group.
-- **Clock.** Each frame advances the world in fixed 60 Hz steps, at most 4 per frame (time beyond that is dropped), then writes the interpolated transform of every awake driven body (dynamic, or kinematic with its own velocity) into its node, so `g3d.position`, `g3d.hit`, `on tap3d` and the follow camera see it. Bodies that just fell asleep get their final transform once. Kinematic followers get the velocity that reaches their node's document pose in one step. The display link runs while the world is awake (or was just kicked by an action, a new body or a gravity change) and stops when everything sleeps.
+- **Clock.** Each frame advances the world in fixed 60 Hz steps, at most 4 per frame (time beyond that is dropped; a scene `timeScale` above 1 raises the cap to 4 times the scale rounded up, at most 16), then writes the interpolated transform of every awake driven body (dynamic, or kinematic with its own velocity) into its node, so `g3d.position`, `g3d.hit`, `on tap3d` and the follow camera see it. Bodies that just fell asleep get their final transform once. Kinematic followers get the velocity that reaches their node's document pose in one step. The display link runs while the world is awake (or was just kicked by an action, a new body or a gravity change) and stops when everything sleeps.
 - **Events.** Begin-contact events (for shapes with `events`, on by default when the document has `on collide3d`) and sensor-begin events are collected per step, capped at 16 per frame, resolved to ids before any handler runs, then dispatched; `on settle3d` runs when the world goes from awake to asleep.
-- **Trust.** `P3Limits.untrusted / .user / .app` by the view's trust; untrusted worlds run on 1 worker thread, user worlds on 2.
+- **Trust.** `Limits::UNTRUSTED`, `USER` or `APP` by the view's trust. The world of a scene runs on 1 thread at every trust level (`WorldDef.workers` is 4 by default).
 
 ## Bench and tests
 
@@ -186,9 +186,9 @@ The table reports avg, median, p95 and max ms, awake bodies and touching contact
 
 - Small bodies rotate, but the contact tolerances are fixed lengths (5 mm slop, 2 cm speculative distance) and do not scale with the body. In a stack of eight cubes, edges of 70 mm and more stood and edges of 60 mm and less fell over; a single cube under about 20 mm can fall asleep still tilted. These were measured with default gravity at 60 Hz and 4 sub-steps. Keep stacked cubes at 70 mm or more.
 - A dynamic body owns its position after creation: `.position` changes are ignored. Use `g3d.place`, `g3d.setVelocity` or `g3d.reset()`. Static bodies follow their node, `.animation` tweens included; kinematic bodies follow their node's position, `.animation` tweens and `.move`/`.spin` unless they have their own `velocity:`/`spin:`.
-- Bodies are stepped at a fixed 60 Hz with at most 4 steps per frame; a slow frame loses time instead of catching up. Game logic that must match the physics belongs in `on fixedTick` ([Game core](game-core.md)).
+- Bodies are stepped at a fixed 60 Hz with at most 4 steps per frame (more under a `timeScale` above 1); a slow frame loses time instead of catching up. Game logic that must match the physics belongs in `on fixedTick` ([Game core](game-core.md)).
 - Heightfields and triangle meshes are for static bodies only; terrains with another body type get static collision and a compiler warning.
 - Joints between bodies need both ids to exist; a joint with an unresolved `to:` waits silently, and dies with either body.
-- Trust caps are silent: a body, joint, mesh or hull past its limit is not created (`createBody`, `addShape` and `createJoint` return -1 and set `lastAdmissionError`), parameters are clamped, and a world over its step budget for 60 consecutive steps pauses.
-- Events are capped (16 per frame in documents, `maxEventsPerStep` in Swift); count with state rather than assuming every contact is reported.
+- Trust caps are silent: a body, joint, mesh or hull past its limit is not created (`create_body`, `add_shape` and `create_joint` return -1 and set `last_admission_error`), parameters are clamped, and a world over its step budget for 60 consecutive steps pauses.
+- Events are capped (16 per frame in documents, `max_events_per_step` in a `World` of your own); count with state rather than assuming every contact is reported.
 - Rely on determinism only for the same inputs in the same order: any change to body creation order, step size or substeps changes the result.
