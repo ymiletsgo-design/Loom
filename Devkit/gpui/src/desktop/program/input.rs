@@ -137,6 +137,7 @@ pub(super) struct Hands {
     lifted: Cell<bool>,
     keeps_keys: Cell<bool>,
     pub(super) turns: Cell<bool>,
+    notched: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
     is_swept: Cell<bool>,
@@ -606,6 +607,12 @@ impl Page {
     }
 
     pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
+        if is_precise && self.0.hands.notched.take() {
+            self.stop_wheel();
+            if !self.0.hands.is_swept.get() {
+                self.0.holder.borrow_mut().stop_rolling();
+            }
+        }
         let now = self.0.view.get().now;
         let is_kept = self.0.hands.kept.get().is_some_and(|since| now - since <= REST);
         if is_precise && !self.0.hands.is_swept.get() && !is_kept && by[0].abs() > by[1].abs() && self.is_over_pager(at) {
@@ -626,6 +633,7 @@ impl Page {
             let [x, y] = at;
             let places = || loom_bridge::scroll_places(self.0.id, Point { x, y });
             let before = (is_precise || self.is_led()).then(places);
+            hands.notched.set(!is_precise);
             let is_taken = self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers);
             if !is_taken && !is_precise && before.as_ref().is_some_and(|before| places() == *before) {
                 self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);

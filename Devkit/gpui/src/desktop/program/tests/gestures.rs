@@ -260,6 +260,43 @@ fn a_notch_glides_in_a_list_and_stops_under_a_finger() {
 }
 
 #[test]
+fn a_trackpad_scroll_in_another_pane_stops_a_gliding_notch() {
+    let outer = r#"VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); ScrollView { Rect().frame(width: 200, height: 900) }.frame(width: 200, height: 100) }.frame(width: 200, height: 200)"#;
+    for (steps, started) in [(0, false), (1, true), (1, false), (2, false)] {
+        let inner = RefCell::new(None);
+        let places = RefCell::new(Vec::new());
+        let put = |page: &Page, heard: &Heard| {
+            *inner.borrow_mut() = Some(put_inside(page, "one", "ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()", heard, "child"));
+        };
+        let notch = |page: &Page, _: &Heard| {
+            let all = page.tree();
+            all.iter().for_each(|page| page.0.view.set(View { is_capturing: false, ..page.0.view.get() }));
+            page.scroll([100., 50.], [0., -120.], false, 0);
+            all.iter().for_each(|page| page.0.view.set(View { is_capturing: true, ..page.0.view.get() }));
+        };
+        let change = |page: &Page, _: &Heard| {
+            mouse_at(page, 100., 150., false);
+            for step in 0..steps {
+                let touch_phase = if started && step == 0 { TouchPhase::Started } else { TouchPhase::Moved };
+                page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 150.), delta: ScrollDelta::Pixels(at(0., -10.)), touch_phase, ..Default::default() }));
+            }
+        };
+        let read: &dyn Fn(&Page, &Heard) = &|page, _| places.borrow_mut().push((offset_at(inner.borrow().as_ref().unwrap(), 50.), offset(page)));
+        let mut actions = vec![&put as &dyn Fn(&Page, &Heard), &|_, _| (), &notch, read, &change];
+        actions.extend([read; 60]);
+        run(outer, [200., 200.], &actions);
+        let places = places.into_inner();
+        let (last, other) = *places.last().unwrap();
+        if steps == 0 {
+            assert_eq!((last, other), (120., 0.));
+        } else {
+            assert!(last < 120. && other > 0., "{steps} steps, started={started}: {last}, {other}");
+            assert_eq!(last, places[1].0);
+        }
+    }
+}
+
+#[test]
 fn a_notch_glides_in_an_inner_list_after_the_pointer_left_it() {
     let places = RefCell::new(Vec::new());
     let inner = RefCell::new(None);
