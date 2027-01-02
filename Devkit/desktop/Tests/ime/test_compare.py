@@ -10,9 +10,39 @@ import unittest
 
 
 if __package__:
-    from .check import compare
+    from .check import FIELD, blur_and_secure, compare
 else:
-    from check import compare
+    from check import FIELD, blur_and_secure, compare
+
+
+class BlurTests(unittest.TestCase):
+    def trace(self, first, middle, final):
+        def row(session, text, selection, marked):
+            return f"LoomDesktop: field {session} {text} selection {selection} marked {marked} undo 0 caret 2 3 1 12"
+        return [
+            row(first, '""', "0..0", "none"),
+            row(first, '"かな"', "2..2", "0..2"),
+            row(middle, '""', "0..0", "none"),
+            row(final, "secure", "2..2", "none"),
+        ]
+
+    def check(self, lines):
+        return blur_and_secure([match for line in lines if (match := FIELD.search(line))])
+
+    def test_blur_identifies_the_first_observed_field_not_a_fixed_session(self):
+        for sessions in ((1, 2, 3), (2147483649, 2147483650, 2147483651)):
+            with self.subTest(sessions=sessions):
+                self.assertTrue(self.check(self.trace(*sessions)))
+
+    def test_blur_rejects_missing_or_incorrect_field_evidence(self):
+        trace = self.trace(2147483649, 2147483650, 2147483651)
+        for malformed in ([], ["unparseable field"], trace[:1], trace[:-1],
+                          trace[2:], [trace[0], trace[1].replace('かな', 'か'), *trace[2:]],
+                          [*trace[:-1], trace[-1].replace("2147483651", "2147483649")],
+                          [*trace[:-1], trace[-1].replace("secure", '""')],
+                          [*trace[:-1], trace[-1].replace("2..2", "1..1")]):
+            with self.subTest(trace=malformed):
+                self.assertFalse(self.check(malformed))
 
 
 class CompareTests(unittest.TestCase):

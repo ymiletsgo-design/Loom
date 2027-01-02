@@ -98,6 +98,15 @@ def help_arguments(program, folder, work):
     return failed or not ok
 
 
+def blur_and_secure(fields):
+    if not fields:
+        return False
+    first = fields[0][1]
+    initial = next(match for match in reversed(fields) if match[1] == first)
+    final = fields[-1]
+    return initial[2] == '"かな"' and final[1] != first and final.group(2, 4) == ("secure", "2")
+
+
 def replay(app):
     failed = False
     folder = pathlib.Path(app)
@@ -130,7 +139,10 @@ def replay(app):
         failed |= not moved
         print("same" if moved else "DIFFERENT", "caret keys past the line limit", found)
         last = draw(["--click", "200,133", "--preedit", "かな", "--key", "tab", "--key", "tab", "--preedit", "か", "--commit", "ab"], 1)
-        blurred = [match[2] for match in last if match[1] == "1"][-1] == '"かな"' and last[-1].group(2, 4) == ("secure", "2")
+        blurred = blur_and_secure(last)
+        if not blurred:
+            print("expected かな in the first field and secure caret 2 in a different field;",
+                  "found", [match.group(1, 2, 4) for match in last], file=sys.stderr)
         failed |= not blurred
         print("same" if blurred else "DIFFERENT", "blur and secure field")
         form = pathlib.Path(work, "form.loom")
