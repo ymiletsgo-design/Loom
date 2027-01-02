@@ -370,3 +370,38 @@ fn a_screen_reader_sees_the_button_lit_too() {
         }
     });
 }
+
+#[test]
+fn a_scroll_started_on_the_page_finishes_even_over_the_window_frame() {
+    use gpui::{ScrollDelta, ScrollEvent, TouchPhase::{Cancelled, Ended, Started}};
+    thread_local! { static TURNS: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) }; }
+    extern "C" fn reset(started: bool, _: bool, _: window::LoomScrollState) {
+        TURNS.with_borrow_mut(|turns| turns.push(if started { "start" } else { "cancel" }));
+    }
+    extern "C" fn lift(_: f64, _: f64, _: window::LoomScrollState) -> bool {
+        TURNS.with_borrow_mut(|turns| turns.push("lift"));
+        true
+    }
+    with_window(PLAIN, |stand| {
+        window::loom_host_on_scroll_reset(reset);
+        window::loom_host_on_lift(lift);
+        let mut send = |place, touch_phase| {
+            let position = stand.position(place);
+            let delta = ScrollDelta::Pixels(point(px(0.), px(if touch_phase == Started { -8. } else { 0. })));
+            stand.0.simulate_event(ScrollEvent { position, delta, touch_phase, ..Default::default() });
+        };
+        for place in [Page, Bar, Edge, Button(Close), Outside] {
+            for (last, expected) in [(Ended, "lift"), (Cancelled, "cancel")] {
+                send(Page, Started);
+                send(place, last);
+                if place != Page { send(place, last); }
+                assert_eq!(TURNS.take(), ["start", expected], "{place:?}");
+            }
+        }
+        send(Bar, Started);
+        send(Bar, Ended);
+        send(Edge, Cancelled);
+        assert!(TURNS.take().is_empty());
+        window::forget_scrolls();
+    });
+}

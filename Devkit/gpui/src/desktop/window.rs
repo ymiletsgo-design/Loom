@@ -112,6 +112,7 @@ thread_local! {
     static HOOKS: Door<Hooks> = const { Door::new() };
     static PENDING: RefCell<Pending> = RefCell::default();
     static GLIDE_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static SCROLL_POINT: Cell<Option<(gpui::ScrollSource, Point<Pixels>)>> = const { Cell::new(None) };
     static MOMENTUM: Cell<Momentum> = const { Cell::new(Momentum::Fingers) };
     static TRACKPAD_FLING: RefCell<TrackpadFling> = RefCell::default();
     #[cfg(test)]
@@ -204,6 +205,7 @@ pub struct Kept {
     log: frame_log::Frame,
     pending: Pending,
     glide_generation: u64,
+    scroll_point: Option<(gpui::ScrollSource, Point<Pixels>)>,
     momentum: Momentum,
     trackpad_fling: TrackpadFling,
     acting: Option<u64>,
@@ -346,6 +348,7 @@ pub fn swap(kept: &mut Kept) {
     kept.system_layers = SYSTEM_LAYERS.replace(kept.system_layers);
     frame_log::swap(&mut kept.log);
     kept.glide_generation = GLIDE_GENERATION.replace(kept.glide_generation);
+    kept.scroll_point = SCROLL_POINT.replace(kept.scroll_point);
     kept.momentum = MOMENTUM.replace(kept.momentum);
     TRACKPAD_FLING.with_borrow_mut(|v| swap(v, &mut kept.trackpad_fling));
     kept.acting = contact::ACTING.replace(kept.acting);
@@ -1566,6 +1569,7 @@ pub fn forget() {
     wheel_press::stop();
     frame_log::forget();
     PENDING.take();
+    SCROLL_POINT.take();
     MOMENTUM.take();
     TRACKPAD_FLING.take();
     #[cfg(test)]
@@ -2571,9 +2575,15 @@ fn drag_page(dx: f32, window: &Window, cx: &mut App) -> bool {
 fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     panes::enter(window);
     wheel_press::stop();
-    if frame::covers(e.position, window, cx) {
-        return;
-    }
+    let last = matches!(e.touch_phase, gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled);
+    let held = SCROLL_POINT.get().filter(|(source, _)| *source == e.source);
+    if held.is_some() && (last || e.touch_phase == gpui::TouchPhase::Started) { SCROLL_POINT.take(); }
+    let finish;
+    let e = if frame::covers(e.position, window, cx) {
+        let Some((_, position)) = held.filter(|_| last) else { return };
+        finish = ScrollEvent { position, delta: ScrollDelta::Pixels(Point::default()), ..e.clone() };
+        &finish
+    } else { e };
     if contact::flight::pan(e, cx) { return; }
     let retained = e.touch_phase == gpui::TouchPhase::Ended && contact::wheel_at(e.position);
     if e.touch_phase != gpui::TouchPhase::Moved {
@@ -2581,7 +2591,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         wheel::flush();
         super::idle::received();
     }
-    if matches!(e.touch_phase, gpui::TouchPhase::Cancelled | gpui::TouchPhase::Ended) && contact::flight::released(e.position) {
+    if last && contact::flight::released(e.position) {
         MOMENTUM.set(Momentum::lifted(true, now()));
         return settle(window, cx);
     }
@@ -2653,6 +2663,9 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         step(x, y, 0., 0.);
     }
     let started = normalized.precise && e.touch_phase == gpui::TouchPhase::Started;
+    if !last && normalized.precise && (started || !normalized.is_zero()) {
+        SCROLL_POINT.set(Some((e.source, e.position)));
+    }
     if started {
         if !is_finger {
             stop_fling(false);
