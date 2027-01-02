@@ -119,12 +119,6 @@ public extension LoomPageView {
     }
 
     func stopScroll(in scope: String) {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView {
-            if let scroll = view.scrollElement(id: scope) { view.scrollByUser(scroll, by: 0) }
-            return
-        }
-        #endif
         _ = rowSession?.handle?.observe([.string("scrollFlight"), .string(scope), .bool(false)])
     }
 
