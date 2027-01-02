@@ -135,7 +135,10 @@ impl loom_runtime::host::LibraryHost for ChatListHost {
         call: &mut loom_runtime::host::LibraryCall<'_, '_>,
     ) -> loom_runtime::values::Result<()> {
         if loom_runtime::environment::asks_letters(name) {
-            return call.answer_letters(name, args, chatlist_text_facts);
+            return match call.answer_letters(name, args, &chatlist_text_facts)? {
+                Some(_) => Ok(()),
+                None => call.answer(Input::Null),
+            };
         }
         if name == "time.media" {
             return call.answer(Input::Double(TEST_TIME.get().unwrap_or(10.)));
@@ -263,6 +266,7 @@ fn open_real_chatlist(storage: &[RowStorage]) -> [u64; 2] {
         blurs: true,
         is_spoken: false,
         reduces_motion: false,
+        forbids_selection: false,
     };
     let bind = |name: &'static str, kind: FunctionKind, max: u8| NamedBinding {
         name,
@@ -273,6 +277,7 @@ fn open_real_chatlist(storage: &[RowStorage]) -> [u64; 2] {
         replies: &[],
     };
     let functions = [
+        bind("theme.scale", FunctionKind::Source, 0),
         bind("motion.reduced", FunctionKind::Source, 0),
         bind("gifts.activeBids", FunctionKind::Source, 0),
         bind("text.measure", FunctionKind::Pure, 4),
@@ -717,7 +722,7 @@ fn chatlist_scroll_tracker_catches_restarted_status_clock() {
     let _guard = exclusive();
     redraw_log::start();
     let mut store: loom_render::motion::FrameStore = Default::default();
-    let name = "frames:status.101:once:count=2:end=first:tint:keep:rate=30";
+    let name = "frames:status.101:once:end=first:tint:rate=30";
     let info = loom_render::motion::FrameInfo { width: 16, height: 16, frames: 90, rate: 60, tintable: false };
     let drain = |store: &mut loom_render::motion::FrameStore| {
         while let Some(ask) = store.take_ask() {
@@ -770,6 +775,8 @@ fn chatlist_scroll_tracker_catches_restarted_status_clock() {
     redraw_log::reset();
     let strict = Limits { max_clock_restarts: 0, max_whole_without_new_rows: 10, max_text_waste: 0, max_picture_resolve_waste: 0, max_picture_upload_waste: 0, max_placed_waste: 10 };
     let err = redraw_log::check_limits(&records, &strict).expect_err("tracker must reject restarted clock");
+    assert_eq!(records[1].clock_drops, 1);
+    assert_eq!(records[1].clock_restarts_create, 1);
     assert!(err.contains("clock_restarts"), "expected clock_restarts failure, got {err}");
     assert!(table.contains("status_clock"), "expected status_clock in summary table:\n{table}");
     let line = redraw_log::format_trace_line(&records[1]);
