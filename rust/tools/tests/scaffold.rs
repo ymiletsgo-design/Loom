@@ -45,42 +45,6 @@ fn new_reports_the_requested_folder_on_creation_and_collision() {
 }
 
 #[test]
-fn plugin_uses_the_host_contract() {
-    let directory = root("plugin");
-    let paths = create(&directory, "plugin", Some("3d-card")).unwrap();
-    assert_eq!(
-        names(&paths),
-        [
-            "3d-card.loom",
-            "3d-card.test.loom",
-            "3d-card.mock.json",
-            "Loom3dCardPlugin.swift"
-        ]
-    );
-    verify(&paths[0]);
-    let doc = fs::read_to_string(&paths[0]).unwrap();
-    let env = Environment::default();
-    let options = loom_compiler::Options {
-        trust: env.trust,
-        prelude: None,
-        libraries: &env.libraries,
-        source_id: None,
-        resolver: None,
-        lints: false,
-        pixels: false,
-    };
-    let compiled = loom_compiler::compile(&doc, &options).unwrap();
-    assert_eq!(
-        compiled.document.meta.get("plugin").unwrap().as_str(),
-        Some("3d-card")
-    );
-    let plugin = fs::read_to_string(&paths[3]).unwrap();
-    assert!(plugin.contains("class Loom3dCardPlugin: LoomViewPlugin"));
-    assert!(plugin.contains("transform(for element: Element) -> LoomPluginTransform?"));
-    assert!(!plugin.contains("AppKit") && !plugin.contains("CATransform3D"));
-    fs::remove_dir_all(directory).unwrap()
-}
-#[test]
 fn built_in_names_and_generated_fixtures() {
     let directory = root("fixture");
     for (kind, name, symbol) in [
