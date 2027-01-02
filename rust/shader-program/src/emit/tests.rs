@@ -96,6 +96,39 @@ fn names_and_float_spelling() {
     assert_eq!(expr::float(16777216.), "16777216.0f");
     assert_eq!(expr::float(16777218.), "1.6777218e+07f");
     assert_eq!(expr::float(f32::from_bits(1)), "1e-45f");
+    assert_eq!(expr::float(0.0), "0.0f");
+    assert_eq!(expr::float(-0.0), "-0.0f");
+    assert_eq!(expr::float(-16777216.), "-16777216.0f");
+    assert_eq!(expr::float(-16777218.), "-1.6777218e+07f");
+    assert_eq!(expr::float(42.0), "42.0f");
+    assert_eq!(expr::float(-12345.0), "-12345.0f");
+    assert_eq!(expr::float(f32::INFINITY), "inf.0f");
+    assert_eq!(expr::float(f32::NEG_INFINITY), "-inf.0f");
+    assert_eq!(expr::float(f32::NAN), "nan.0f");
+    assert_eq!(expr::float(-f32::NAN), "nan.0f");
+    assert_eq!(expr::float(f32::from_bits(0xca48d5f5)), "-3290493.2f");
+}
+
+#[test]
+fn input_field_names_emit_without_drift() {
+    let instance = Program {
+        kind: Kind::Instance,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function {
+            parameters: 0,
+            locals: vec![],
+            returns: Type::FLOAT4,
+            body: vec![Stmt::Result(Some(Construct(
+                Type::FLOAT4,
+                vec![Input(crate::Input::InstanceUv), Input(crate::Input::InstanceCellUv)],
+            )))],
+        }],
+    };
+    let metal = instance.metal_source("inst").unwrap();
+    let wgsl = instance.wgsl_source().unwrap();
+    assert!(metal.contains("instance.uv, instance.cellUV"), "{metal}");
+    assert!(wgsl.contains("loom_instance.uv, loom_instance.cellUV"), "{wgsl}");
 }
 
 #[test]

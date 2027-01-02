@@ -1,28 +1,87 @@
 use super::*;
 
-pub(super) fn float(v: f32) -> String {
+pub(super) fn write_float(out: &mut impl fmt::Write, v: f32) -> fmt::Result {
     if !v.is_finite() {
-        return if v.is_nan() {
+        return out.write_str(if v.is_nan() {
             "nan.0f"
         } else if v.is_sign_negative() {
             "-inf.0f"
         } else {
             "inf.0f"
-        }
-        .into();
+        });
     }
-    let short = format!("{v:e}");
-    let (mantissa, e) = short.split_once('e').unwrap_or((&short, "0"));
-    let digits = mantissa.split_once('.').map_or(0, |(_, frac)| frac.len());
-    let exponent = e.parse::<i32>().unwrap_or(0);
+    if v.abs() <= 16777216. && v.trunc() == v {
+        let mut res = StackBuf::<16>::new();
+        if v.is_sign_negative() {
+            res.push(b'-');
+        }
+        let mut n = v.abs() as u32;
+        let mut digits = [0u8; 10];
+        let mut i = digits.len();
+        loop {
+            i -= 1;
+            digits[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        let _ = res.write_str(std::str::from_utf8(&digits[i..]).unwrap_or("0"));
+        let _ = res.write_str(".0f");
+        return out.write_str(res.as_str());
+    }
+    let mut raw = StackBuf::<32>::new();
+    let _ = write!(raw, "{v:e}");
+    let bytes = &raw.buf[..raw.len];
+    let (mant, exponent, exp_abs) = match bytes.iter().position(|&b| b == b'e') {
+        Some(e_pos) => {
+            let exp_bytes = &bytes[e_pos + 1..];
+            let (exp_neg, exp_digits) = match exp_bytes.first() {
+                Some(b'-') => (true, &exp_bytes[1..]),
+                Some(b'+') => (false, &exp_bytes[1..]),
+                _ => (false, exp_bytes),
+            };
+            let mut abs: i32 = 0;
+            for &b in exp_digits {
+                abs = abs * 10 + i32::from(b - b'0');
+            }
+            (&bytes[..e_pos], if exp_neg { -abs } else { abs }, abs)
+        }
+        None => (bytes, 0, 0),
+    };
+    let digits = mant.iter().position(|&b| b == b'.').map_or(0, |dot| mant.len() - dot - 1);
+    let mut res = StackBuf::<32>::new();
     if exponent >= -4 && v.abs() <= 16777216. {
         let places = digits as i32 - exponent;
-        if places <= 0 { format!("{v:.1}f") } else { format!("{v:.prec$}f", prec = places as usize) }
+        let _ = if places <= 0 {
+            write!(res, "{v:.1}f")
+        } else {
+            write!(res, "{v:.prec$}f", prec = places as usize)
+        };
     } else {
-        let rounded = format!("{v:.digits$e}");
-        let (m, _) = rounded.split_once('e').unwrap_or((mantissa, e));
-        format!("{m}e{exponent:+03}f")
+        let mut rounded = StackBuf::<32>::new();
+        let _ = write!(rounded, "{v:.digits$e}");
+        let rbytes = &rounded.buf[..rounded.len];
+        let m = match rbytes.iter().position(|&b| b == b'e') {
+            Some(pos) => &rbytes[..pos],
+            None => mant,
+        };
+        let _ = res.write_str(std::str::from_utf8(m).unwrap_or(""));
+        res.push(b'e');
+        res.push(if exponent < 0 { b'-' } else { b'+' });
+        let abs = exp_abs as u8;
+        res.push(b'0' + abs / 10);
+        res.push(b'0' + abs % 10);
+        res.push(b'f');
     }
+    out.write_str(res.as_str())
+}
+
+#[cfg(test)]
+pub(super) fn float(v: f32) -> String {
+    let mut s = String::with_capacity(16);
+    let _ = write_float(&mut s, v);
+    s
 }
 
 impl Emitter<'_> {
@@ -39,13 +98,28 @@ impl Emitter<'_> {
     pub(super) fn subscript(&mut self, e: &Expr, n: usize) -> fmt::Result {
         let suffix = self.suffix();
         match e {
-            Expr::Int(x) if *x >= 0 && (*x as usize) < n => write!(self, "[{x}]"),
-            Expr::Uint(x) if (*x as usize) < n => write!(self, "[{x}]"),
+            Expr::Int(x) if *x >= 0 && (*x as usize) < n => {
+                self.write_char('[')?;
+                self.write_i32(*x)?;
+                self.write_char(']')
+            }
+            Expr::Uint(x) if (*x as usize) < n => {
+                self.write_char('[')?;
+                self.write_u32(*x)?;
+                self.write_char(']')
+            }
             _ => {
                 let t = if self.wgsl() { "i32" } else { "int" };
-                write!(self, "[clamp({t}(")?;
+                self.write_str("[clamp(")?;
+                self.write_str(t)?;
+                self.write_char('(')?;
                 self.expr(e)?;
-                write!(self, "), 0{suffix}, {}{suffix})]", n - 1)
+                self.write_str("), 0")?;
+                self.write_str(suffix)?;
+                self.write_str(", ")?;
+                self.write_usize(n - 1)?;
+                self.write_str(suffix)?;
+                self.write_str(")]")
             }
         }
     }
@@ -71,28 +145,38 @@ impl Emitter<'_> {
                     if wgsl {
                         self.write_str("loom_")?
                     }
-                    let field = match field {
-                        "UV" => "uv".into(),
-                        _ => format!("{}{}", field[..1].to_ascii_lowercase(), &field[1..]),
-                    };
-                    write!(self, "{object}.{field}")
+                    self.write_str(object)?;
+                    self.write_char('.')?;
+                    if field == "UV" {
+                        self.write_str("uv")
+                    } else {
+                        self.write_char(field.as_bytes()[0].to_ascii_lowercase() as char)?;
+                        self.write_str(&field[1..])
+                    }
                 } else {
-                    write!(self, "u.{name}")
+                    self.write_str("u.")?;
+                    self.write_str(name)
                 }
             }
         }
     }
     pub(super) fn expr(&mut self, e: &Expr) -> fmt::Result {
         match e {
-            Expr::Float(v) => self.write_str(&float(*v)),
+            Expr::Float(v) => write_float(self, *v),
             Expr::Int(i32::MIN) => self.write_str(if self.wgsl() { "i32(-2147483648)" } else { "(-2147483647 - 1)" }),
             Expr::Int(i) => {
-                let s = self.suffix();
-                write!(self, "{i}{s}")
+                self.write_i32(*i)?;
+                self.write_str(self.suffix())
             }
-            Expr::Uint(i) => write!(self, "{i}u"),
-            Expr::Bool(v) => write!(self, "{v}"),
-            Expr::Local(i) => write!(self, "v{i}"),
+            Expr::Uint(i) => {
+                self.write_u32(*i)?;
+                self.write_char('u')
+            }
+            Expr::Bool(v) => self.write_str(if *v { "true" } else { "false" }),
+            Expr::Local(i) => {
+                self.write_char('v')?;
+                self.write_usize(*i)
+            }
             Expr::Global(i) => self.symbol('g', *i),
             Expr::Input(i) => self.input(*i),
             Expr::Argument(i) => {
@@ -141,7 +225,7 @@ impl Emitter<'_> {
             }
             Expr::Intrinsic(k, args) => self.intrinsic(*k, args),
             Expr::Construct(t, args) => {
-                self.write_str(&self.ty(*t))?;
+                self.write_ty(*t)?;
                 self.write_char('(')?;
                 if self.wgsl() && t.is_matrix() && args.len() == 1 {
                     for i in 0..t.components() {
@@ -156,7 +240,8 @@ impl Emitter<'_> {
                 self.write_char(')')
             }
             Expr::Convert(s, a) => {
-                self.write_str(&self.ty(Type { scalar: *s, ..self.type_of(a) }))?;
+                let ty = Type { scalar: *s, ..self.type_of(a) };
+                self.write_ty(ty)?;
                 self.write_char('(')?;
                 self.expr(a)?;
                 self.write_char(')')
@@ -173,37 +258,53 @@ impl Emitter<'_> {
         }
     }
     fn symbol(&mut self, letter: char, i: usize) -> fmt::Result {
-        if self.out.len() + self.prefix.len() > MAX_SOURCE {
-            return Err(fmt::Error);
-        }
-        self.out.push_str(&self.prefix);
-        write!(self, "{letter}{i}")
+        self.write_prefix()?;
+        self.write_char(letter)?;
+        self.write_usize(i)
     }
     fn binary(&mut self, op: Binary, a: &Expr, b: &Expr) -> fmt::Result {
         self.write_char('(')?;
         self.expr(a)?;
-        write!(self, " {} ", op.name())?;
+        self.write_char(' ')?;
+        self.write_str(op.name())?;
+        self.write_char(' ')?;
         match op {
-            Binary::Divide | Binary::Remainder if !self.wgsl() && self.type_of(b).is_integer() => {
-                let ty = self.ty(self.type_of(b));
-                self.write_str("select(")?;
-                self.expr(b)?;
-                write!(self, ", {ty}(1), ")?;
-                self.expr(b)?;
-                write!(self, " == {ty}(0))")?
+            Binary::Divide | Binary::Remainder if !self.wgsl() => {
+                let ty = self.type_of(b);
+                if ty.is_integer() {
+                    self.write_str("select(")?;
+                    self.expr(b)?;
+                    self.write_str(", ")?;
+                    self.write_ty(ty)?;
+                    self.write_str("(1), ")?;
+                    self.expr(b)?;
+                    self.write_str(" == ")?;
+                    self.write_ty(ty)?;
+                    self.write_str("(0))")?;
+                } else {
+                    self.expr(b)?;
+                }
             }
             Binary::ShiftLeft | Binary::ShiftRight => {
                 let t = self.type_of(b);
                 self.write_char('(')?;
                 if self.wgsl() {
-                    let ty = self.ty(Type { scalar: Scalar::Uint, ..t });
-                    write!(self, "{ty}(")?;
+                    let ty = Type { scalar: Scalar::Uint, ..t };
+                    self.write_ty(ty)?;
+                    self.write_char('(')?;
                     self.expr(b)?;
-                    if t.size > 1 { write!(self, ") & {ty}(31u))")? } else { self.write_str(") & 31u)")? }
+                    if t.size > 1 {
+                        self.write_str(") & ")?;
+                        self.write_ty(ty)?;
+                        self.write_str("(31u))")?;
+                    } else {
+                        self.write_str(") & 31u)")?;
+                    }
                 } else {
                     self.expr(b)?;
-                    let ty = self.ty(t);
-                    write!(self, " & {ty}(31))")?
+                    self.write_str(" & ")?;
+                    self.write_ty(t)?;
+                    self.write_str("(31))")?;
                 }
             }
             _ => self.expr(b)?,
@@ -242,7 +343,8 @@ impl Emitter<'_> {
             }
             _ => k.name(),
         };
-        write!(self, "{name}(")?;
+        self.write_str(name)?;
+        self.write_char('(')?;
         self.args(args)?;
         self.write_char(')')
     }
