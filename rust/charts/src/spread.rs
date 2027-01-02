@@ -147,43 +147,88 @@ impl Found {
     }
 }
 
-fn place(chunks: &[Lanes], last: &Lanes, start: usize, lanes: &Lanes, value: f64) -> usize {
-    let mut holders = (0..LANES).fold(0, |holders, lane| holders | u32::from(lanes[lane] == value) << lane);
-    let mut first = usize::MAX;
-    loop {
-        let lane = holders.trailing_zeros() as usize % LANES;
-        let mut place = if last[lane] == value { start } else { start + LANES };
-        let mut row = chunks.len() * LANES;
-        for chunk in chunks.iter().rev() {
-            row -= LANES;
-            place = if chunk[lane] == value { row } else { place };
-        }
-        first = first.min(place + lane);
-        holders &= holders.wrapping_sub(1);
-        if holders == 0 {
-            return first;
+#[inline(always)]
+fn lanes_and_gaps(chunks: &[Lanes], last: &Lanes) -> (Lanes, Lanes, bool) {
+    let (mut low, mut high) = ([0.0; LANES], [0.0; LANES]);
+    let mut gaps = [false; LANES];
+    for lane in 0..LANES {
+        low[lane] = lower(f64::INFINITY, last[lane]);
+        high[lane] = higher(f64::NEG_INFINITY, last[lane]);
+        gaps[lane] = last[lane].is_nan();
+    }
+    for chunk in chunks {
+        for lane in 0..LANES {
+            let value = chunk[lane];
+            low[lane] = lower(low[lane], value);
+            high[lane] = higher(high[lane], value);
+            gaps[lane] |= value.is_nan();
         }
     }
+    (low, high, gaps.into_iter().fold(false, |found, gap| found | gap))
+}
+
+fn place(chunks: &[Lanes], last: &Lanes, start: usize, lanes: &Lanes, value: f64) -> usize {
+    let holders = (0..LANES).fold(0u32, |holders, lane| holders | u32::from(lanes[lane] == value) << lane);
+    if holders == 0 {
+        return start + LANES;
+    }
+    if holders.is_power_of_two() {
+        let lane = holders.trailing_zeros() as usize;
+        for (row, chunk) in chunks.iter().enumerate() {
+            if chunk[lane] == value {
+                return row * LANES + lane;
+            }
+        }
+        return if last[lane] == value { start + lane } else { start + LANES + lane };
+    }
+    for (row, chunk) in chunks.iter().enumerate() {
+        let mut mask = holders;
+        while mask != 0 {
+            let lane = mask.trailing_zeros() as usize;
+            if chunk[lane] == value {
+                return row * LANES + lane;
+            }
+            mask &= mask - 1;
+        }
+    }
+    let mut mask = holders;
+    while mask != 0 {
+        let lane = mask.trailing_zeros() as usize;
+        if last[lane] == value {
+            return start + lane;
+        }
+        mask &= mask - 1;
+    }
+    start + LANES
+}
+
+fn scan_short(values: &[f64], start: usize) -> Found {
+    let mut found = Found { spread: Spread::EMPTY, low_at: start, high_at: start };
+    for (index, &value) in (start..).zip(values) {
+        if value < found.spread.low {
+            (found.spread.low, found.low_at) = (value, index);
+        }
+        if value > found.spread.high {
+            (found.spread.high, found.high_at) = (value, index);
+        }
+    }
+    found
+}
+
+fn scan_found(chunks: &[Lanes], last: &Lanes, len: usize, start: usize, low: Lanes, high: Lanes) -> Found {
+    let spread = Spread { low: reduce(low, lower), high: reduce(high, higher) };
+    let tail = len - LANES;
+    let locate = |lanes: &Lanes, value: f64| start + place(chunks, last, tail, lanes, value);
+    Found { spread, low_at: locate(&low, spread.low), high_at: locate(&high, spread.high) }
 }
 
 fn scan(values: &[f64], start: usize) -> Found {
     let (chunks, _) = values.as_chunks::<LANES>();
     let Some(last) = values.last_chunk().filter(|_| values.len() >= SHORT) else {
-        let mut found = Found { spread: Spread::EMPTY, low_at: start, high_at: start };
-        for (index, &value) in (start..).zip(values) {
-            if value < found.spread.low {
-                (found.spread.low, found.low_at) = (value, index);
-            }
-            if value > found.spread.high {
-                (found.spread.high, found.high_at) = (value, index);
-            }
-        }
-        return found;
+        return scan_short(values, start);
     };
     let (low, high) = lanes(chunks, last);
-    let spread = Spread { low: reduce(low, lower), high: reduce(high, higher) };
-    let place = |lanes: &Lanes, value: f64| start + place(chunks, last, values.len() - LANES, lanes, value);
-    Found { spread, low_at: place(&low, spread.low), high_at: place(&high, spread.high) }
+    scan_found(chunks, last, values.len(), start, low, high)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -196,8 +241,27 @@ pub(crate) struct Block {
 
 impl Block {
     pub fn new(block: &[f64]) -> Self {
-        let has_gaps = block.iter().fold(false, |found, value| found | value.is_nan());
-        let Found { spread, low_at, high_at } = scan(block, 0);
+        let (chunks, _) = block.as_chunks::<LANES>();
+        let (Found { spread, low_at, high_at }, has_gaps) = match block.last_chunk().filter(|_| block.len() >= SHORT) {
+            Some(last) => {
+                let (low, high, has_gaps) = lanes_and_gaps(chunks, last);
+                (scan_found(chunks, last, block.len(), 0, low, high), has_gaps)
+            }
+            None => {
+                let mut has_gaps = false;
+                let mut found = Found { spread: Spread::EMPTY, low_at: 0, high_at: 0 };
+                for (index, &value) in block.iter().enumerate() {
+                    has_gaps |= value.is_nan();
+                    if value < found.spread.low {
+                        (found.spread.low, found.low_at) = (value, index);
+                    }
+                    if value > found.spread.high {
+                        (found.spread.high, found.high_at) = (value, index);
+                    }
+                }
+                (found, has_gaps)
+            }
+        };
         let value = |bound: f64, place: usize| if bound == 0.0 { block[place] } else { bound };
         let spread = Spread { low: value(spread.low, low_at), high: value(spread.high, high_at) };
         Self { spread, has_gaps, low_at: low_at as u8, high_at: high_at as u8 }
@@ -254,4 +318,89 @@ fn extrema_of_blocks(series: &Series, range: Range<usize>) -> (usize, usize) {
         found.add(if is_open { scan(&values[part.clone()], part.start) } else { block });
     }
     (found.low_at, found.high_at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Block, scan};
+
+    fn reference_block(block: &[f64]) -> (u64, u64, bool, u8, u8) {
+        let mut has_gaps = false;
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut low_at = 0usize;
+        let mut high_at = 0usize;
+        for (index, &value) in block.iter().enumerate() {
+            has_gaps |= value.is_nan();
+            if value < low {
+                (low, low_at) = (value, index);
+            }
+            if value > high {
+                (high, high_at) = (value, index);
+            }
+        }
+        let low = if low == 0.0 { block[low_at] } else { low };
+        let high = if high == 0.0 { block[high_at] } else { high };
+        (low.to_bits(), high.to_bits(), has_gaps, low_at as u8, high_at as u8)
+    }
+
+    #[test]
+    fn block_and_scan_match_reference_across_lengths_ties_and_overlap() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            seed
+        };
+        for len in 0..=160 {
+            let mut cases: Vec<Vec<f64>> = vec![
+                vec![0.0; len],
+                vec![-0.0; len],
+                (0..len).map(|i| i as f64).collect(),
+                (0..len).map(|i| (len - i) as f64).collect(),
+                (0..len).map(|_| (next() % 5) as f64).collect(),
+                (0..len)
+                    .map(|_| match next() % 13 {
+                        0 => f64::NAN,
+                        1 => -0.0,
+                        2 => 0.0,
+                        3 => f64::INFINITY,
+                        4 => f64::NEG_INFINITY,
+                        _ => ((next() % 9) as i64 - 4) as f64,
+                    })
+                    .collect(),
+            ];
+            if len > 0 {
+                let mut only_nan = vec![f64::NAN; len];
+                let expected = Block::new(&only_nan);
+                assert!(expected.has_gaps);
+                assert_eq!(expected.spread.low, f64::INFINITY);
+                assert_eq!(expected.spread.high, f64::NEG_INFINITY);
+                only_nan[0] = -0.0;
+                cases.push(only_nan);
+                for spot in [0, len / 2, len.saturating_sub(9), len.saturating_sub(8), len - 1] {
+                    let mut unique = vec![1.0; len];
+                    unique[spot] = -5.0;
+                    cases.push(unique);
+                    let mut unique_hi = vec![1.0; len];
+                    unique_hi[spot] = 5.0;
+                    cases.push(unique_hi);
+                }
+            }
+            for values in &cases {
+                let block = Block::new(values);
+                let actual = (
+                    block.spread.low.to_bits(),
+                    block.spread.high.to_bits(),
+                    block.has_gaps,
+                    block.low_at,
+                    block.high_at,
+                );
+                assert_eq!(actual, reference_block(values), "len={len}");
+                let scanned = scan(values, 7);
+                assert_eq!(scanned.spread.low, block.spread.low, "scan low len={len}");
+                assert_eq!(scanned.spread.high, block.spread.high, "scan high len={len}");
+                assert_eq!((scanned.low_at, scanned.high_at), (7 + block.low_at as usize, 7 + block.high_at as usize), "scan idx len={len}");
+            }
+        }
+    }
 }
