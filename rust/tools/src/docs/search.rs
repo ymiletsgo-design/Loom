@@ -1,6 +1,7 @@
 use super::vocabulary::{STOP, related};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    borrow::Cow,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
@@ -15,45 +16,101 @@ pub struct Section {
     pub prior: f64,
 }
 
-pub fn stem(w: &str) -> String {
+fn stem_cow(w: &str) -> Cow<'_, str> {
     if w.len() <= 3 || !w.is_ascii() {
-        return w.into();
+        return Cow::Borrowed(w);
     }
-    let mut s = if w.len() > 4 && w.ends_with("ies") {
-        format!("{}y", &w[..w.len() - 3])
-    } else if w.len() > 5 && w.ends_with("ing") {
-        w[..w.len() - 3].into()
-    } else if w.len() > 5 && w.ends_with("ed")
-        || w.len() > 4
-            && ["ches", "shes", "sses", "xes"]
-                .iter()
-                .any(|x| w.ends_with(x))
+    let bytes = w.as_bytes();
+    let len = bytes.len();
+    let mut end = if len > 4 && bytes.ends_with(b"ies") {
+        let prefix_len = len - 3;
+        if prefix_len > 2 && bytes[prefix_len - 1] == b'y' {
+            return Cow::Borrowed(&w[..prefix_len]);
+        } else {
+            let mut s = String::with_capacity(prefix_len + 1);
+            s.push_str(&w[..prefix_len]);
+            s.push('y');
+            return Cow::Owned(s);
+        }
+    } else if len > 5 && bytes.ends_with(b"ing") {
+        len - 3
+    } else if len > 5 && bytes.ends_with(b"ed")
+        || len > 4
+            && (bytes.ends_with(b"ches")
+                || bytes.ends_with(b"shes")
+                || bytes.ends_with(b"sses")
+                || bytes.ends_with(b"xes"))
     {
-        w[..w.len() - 2].into()
-    } else if w.ends_with('s') && !w.ends_with("ss") && !w.ends_with("us") {
-        w[..w.len() - 1].into()
+        len - 2
+    } else if bytes.ends_with(b"s") && !bytes.ends_with(b"ss") && !bytes.ends_with(b"us") {
+        len - 1
     } else {
-        w.into()
+        len
     };
-    let bytes = s.as_bytes();
-    if bytes.len() > 3
-        && bytes[bytes.len() - 2] == bytes[bytes.len() - 1]
-        && !b"aeiouls".contains(&bytes[bytes.len() - 1])
+    if end > 3
+        && bytes[end - 2] == bytes[end - 1]
+        && !matches!(bytes[end - 1], b'a' | b'e' | b'i' | b'o' | b'u' | b'l' | b's')
     {
-        s.pop();
+        end -= 1;
     }
-    s
+    Cow::Borrowed(&w[..end])
 }
 
-pub fn scan(text: &str, mut found: impl FnMut(&str)) {
-    let mut word = String::new();
-    let mut chain = String::new();
+pub fn stem(w: &str) -> String {
+    stem_cow(w).into_owned()
+}
+
+fn scan_with_buf(
+    text: &str,
+    word: &mut String,
+    chain: &mut String,
+    mut found: impl FnMut(&str),
+) {
+    word.clear();
+    chain.clear();
     let mut prev_lower = false;
+    if text.is_ascii() {
+        for &b in text.as_bytes().iter().chain(std::iter::once(&0u8)) {
+            if b.is_ascii_alphanumeric() {
+                if b.is_ascii_uppercase() && prev_lower {
+                    if word.len() >= 2 {
+                        found(word);
+                    }
+                    word.clear();
+                    chain.clear();
+                }
+                word.push(b.to_ascii_lowercase() as char);
+                prev_lower = b.is_ascii_lowercase() || b.is_ascii_digit();
+            } else {
+                if word.is_empty() {
+                    chain.clear();
+                } else {
+                    if word.len() >= 2 {
+                        found(word);
+                    }
+                    if !chain.is_empty() {
+                        chain.push_str(word);
+                        if chain.len() >= 2 {
+                            found(chain);
+                        }
+                    } else if b == b'-' {
+                        chain.push_str(word);
+                    }
+                    if b != b'-' {
+                        chain.clear();
+                    }
+                    word.clear();
+                }
+                prev_lower = false;
+            }
+        }
+        return;
+    }
     for c in text.chars().chain(std::iter::once('\0')) {
         if c.is_ascii_alphanumeric() || !c.is_ascii() {
             if c.is_ascii_uppercase() && prev_lower {
                 if word.len() >= 2 {
-                    found(&word)
+                    found(word)
                 }
                 word.clear();
                 chain.clear();
@@ -69,15 +126,15 @@ pub fn scan(text: &str, mut found: impl FnMut(&str)) {
                 chain.clear()
             } else {
                 if word.len() >= 2 {
-                    found(&word)
+                    found(word)
                 }
                 if !chain.is_empty() {
-                    chain.push_str(&word);
+                    chain.push_str(word);
                     if chain.len() >= 2 {
-                        found(&chain)
+                        found(chain)
                     }
                 } else if c == '-' {
-                    chain.push_str(&word)
+                    chain.push_str(word)
                 }
                 if c != '-' {
                     chain.clear()
@@ -89,24 +146,35 @@ pub fn scan(text: &str, mut found: impl FnMut(&str)) {
     }
 }
 
-pub fn symbols(query: &str) -> Vec<String> {
+pub fn scan(text: &str, found: impl FnMut(&str)) {
+    let mut word = String::new();
+    let mut chain = String::new();
+    scan_with_buf(text, &mut word, &mut chain, found);
+}
+
+fn symbols_each(query: &str, mut found: impl FnMut(String)) {
     fn trim(s: &str) -> &str {
         s.trim_matches(|c| "`'\"()[]{}:;?!".contains(c))
     }
-    query
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter_map(|piece| {
-            let mut name = trim(piece);
-            while let Some(rest) = name.strip_suffix('.') {
-                name = trim(rest)
-            }
-            name = name.strip_prefix('.').unwrap_or(name);
-            if let Some((rest, _)) = name.split_once('(') {
-                name = rest
-            }
-            (name.chars().count() >= 2).then(|| name.to_lowercase())
-        })
-        .collect()
+    for piece in query.split(|c: char| c == ',' || c.is_whitespace()) {
+        let mut name = trim(piece);
+        while let Some(rest) = name.strip_suffix('.') {
+            name = trim(rest)
+        }
+        name = name.strip_prefix('.').unwrap_or(name);
+        if let Some((rest, _)) = name.split_once('(') {
+            name = rest
+        }
+        if name.chars().count() >= 2 {
+            found(name.to_lowercase());
+        }
+    }
+}
+
+pub fn symbols(query: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    symbols_each(query, |s| out.push(s));
+    out
 }
 
 pub struct Term {
@@ -221,48 +289,70 @@ impl Index {
 impl Tables {
     fn new(sections: &[Section]) -> Self {
         let mut words: Vec<Word> = Vec::new();
-        let mut lookup = HashMap::new();
+        let mut lookup: HashMap<String, usize> = HashMap::new();
         let mut spellings: HashMap<String, (usize, bool)> = HashMap::new();
         let mut forms: HashMap<char, Vec<(String, usize)>> = HashMap::new();
-        let mut lengths = Vec::new();
+        let mut lengths = Vec::with_capacity(sections.len());
         let mut entries = Vec::new();
-        let mut heads = Vec::new();
-        let mut exact = Vec::new();
+        let mut heads = Vec::with_capacity(sections.len());
+        let mut exact = Vec::with_capacity(sections.len());
+        let mut word_buf = String::new();
+        let mut chain_buf = String::new();
+        let mut marks: Vec<usize> = Vec::new();
+        let mut counts: Vec<(usize, u8)> = Vec::new();
+        let mut seen: Vec<usize> = Vec::new();
         for (i, s) in sections.iter().enumerate() {
-            let mut counts: BTreeMap<usize, (usize, u8)> = BTreeMap::new();
+            let stamp = i + 1;
             let mut length = 0;
             let mut head = Vec::new();
             for (field, text) in [
                 (0, s.text.as_str()),
-                (1, &format!("{} {}", s.names, s.id)),
-                (2, &s.title),
-                (4, &s.keywords),
+                (1, s.names.as_str()),
+                (1, s.id.as_str()),
+                (2, s.title.as_str()),
+                (4, s.keywords.as_str()),
             ] {
                 if field == 2 {
                     head.push(usize::MAX)
                 }
-                scan(text, |raw| {
+                scan_with_buf(text, &mut word_buf, &mut chain_buf, |raw| {
                     let raw = loom_strings::canonical(raw);
                     let raw = raw.as_ref();
-                    let (word, in_body) = spellings.entry(raw.into()).or_insert_with(|| {
-                        let stem = stem(raw);
-                        let word = *lookup.entry(stem.clone()).or_insert_with(|| {
-                            let i = words.len();
-                            words.push(Word {
-                                text: stem,
-                                ..Default::default()
-                            });
-                            i
-                        });
-                        (word, false)
-                    });
-                    let value = counts.entry(*word).or_default();
+                    let (word_id, in_body) = match spellings.get_mut(raw) {
+                        Some(entry) => entry,
+                        None => {
+                            let stemmed = stem_cow(raw);
+                            let word_id = match lookup.get(stemmed.as_ref()) {
+                                Some(&id) => id,
+                                None => {
+                                    let id = words.len();
+                                    let owned = stemmed.into_owned();
+                                    words.push(Word {
+                                        text: owned.clone(),
+                                        ..Default::default()
+                                    });
+                                    lookup.insert(owned, id);
+                                    marks.push(0);
+                                    counts.push((0, 0));
+                                    id
+                                }
+                            };
+                            spellings.entry(raw.into()).or_insert((word_id, false))
+                        }
+                    };
+                    let word = *word_id;
+                    if marks[word] != stamp {
+                        marks[word] = stamp;
+                        counts[word] = (0, 0);
+                        seen.push(word);
+                    }
+                    let value = &mut counts[word];
                     if field == 0 {
-                        if !*in_body && raw.len() >= 5 && raw != words[*word].text {
+                        if !*in_body && raw.len() >= 5 && raw != words[word].text {
                             forms
                                 .entry(raw.chars().next().unwrap())
                                 .or_default()
-                                .push((raw.into(), *word))
+                                .push((raw.into(), word))
                         }
                         *in_body = true;
                         length += 1;
@@ -270,15 +360,18 @@ impl Tables {
                     } else {
                         value.1 |= field;
                         if field != 4 {
-                            head.push(*word)
+                            head.push(word)
                         }
                     }
                 })
             }
             heads.push(head);
             lengths.push(length.max(8));
-            entries.extend(counts.into_iter().map(|(w, (n, f))| (i, w, n, f)));
-            let mut names: HashSet<_> = symbols(&s.names).into_iter().collect();
+            entries.extend(seen.drain(..).map(|w| (i, w, counts[w].0, counts[w].1)));
+            let mut names = HashSet::new();
+            symbols_each(&s.names, |name| {
+                names.insert(name);
+            });
             names.insert(s.id.to_lowercase());
             names.insert(s.id.rsplit('/').next().unwrap_or("").to_lowercase());
             exact.push(names);
@@ -383,17 +476,42 @@ impl Tables {
 
 impl Index {
     pub fn rank(&self, query: &str, kind: Option<&str>, limit: usize) -> Vec<Hit<'_>> {
+        self.rank_filtered(query, kind, None, limit)
+    }
+
+    fn rank_filtered(
+        &self,
+        query: &str,
+        kind: Option<&str>,
+        kinds: Option<&[String]>,
+        limit: usize,
+    ) -> Vec<Hit<'_>> {
+        if limit == 0 || kinds.is_some_and(|ks| ks.is_empty()) {
+            return Vec::new();
+        }
         let tables = self.tables();
         let query = loom_strings::canonical(query);
         let query = query.as_ref();
         let terms = terms(query);
-        let wanted: HashSet<_> = symbols(query).into_iter().collect();
-        let mut rows: HashMap<usize, Vec<f64>> = HashMap::new();
+        let term_count = terms.len();
+        if term_count == 0 {
+            return Vec::new();
+        }
+        let mut wanted = HashSet::new();
+        symbols_each(query, |s| {
+            wanted.insert(s);
+        });
+        let mut row_of: HashMap<usize, usize> = HashMap::new();
+        let mut active: Vec<usize> = Vec::new();
+        let mut row_data: Vec<f64> = Vec::new();
         let mut expanded = HashSet::new();
+        let mut expanded_words = Vec::new();
         for (t, term) in terms.iter().enumerate() {
             let exact = tables.lookup.get(&term.text).map(|&i| tables.words[i].rarity);
             for (w, closeness) in tables.expand(&term.text) {
-                expanded.insert(w);
+                if expanded.insert(w) {
+                    expanded_words.push(w);
+                }
                 let word = &tables.words[w];
                 let inflection = word.text.strip_prefix(&term.text).is_some_and(|suffix| {
                     matches!(
@@ -409,54 +527,74 @@ impl Index {
                         word.rarity.min(exact.unwrap_or(word.rarity))
                     };
                 for &(s, weight) in &word.postings {
-                    if kind.is_some_and(|kind| kind != self.sections[s].kind) {
+                    let section_kind = &self.sections[s].kind;
+                    if kind.is_some_and(|k| k != section_kind)
+                        || kinds.is_some_and(|ks| !ks.iter().any(|k| k == section_kind))
+                    {
                         continue;
                     }
-                    let row = rows.entry(s).or_insert_with(|| vec![0.; terms.len()]);
-                    row[t] = row[t].max(factor * f64::from(weight));
+                    let slot = match row_of.get(&s) {
+                        Some(&slot) => slot,
+                        None => {
+                            let slot = active.len();
+                            active.push(s);
+                            row_data.resize(row_data.len() + term_count, 0.);
+                            row_of.insert(s, slot);
+                            slot
+                        }
+                    };
+                    let cell = &mut row_data[slot * term_count + t];
+                    *cell = cell.max(factor * f64::from(weight));
                 }
             }
         }
         let phrase_count = terms.iter().filter(|t| t.phrase).count().max(1);
-        let mut scores: Vec<_> = rows
-            .into_iter()
-            .map(|(i, row)| {
-                let used: Vec<_> = terms
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(j, t)| (t.phrase && row[j] > 0.).then_some(j))
-                    .collect();
-                let mut score = row.iter().sum::<f64>()
-                    * (0.35 + 0.65 * used.len() as f64 / phrase_count as f64);
-                for pair in used.windows(2) {
-                    let a = &terms[pair[0]].text;
-                    let b = &terms[pair[1]].text;
-                    if tables.heads[i].windows(2).any(|pair| {
-                        let (Some(x), Some(y)) = (tables.words.get(pair[0]), tables.words.get(pair[1]))
-                        else {
-                            return false;
-                        };
-                        x.text.starts_with(a) && y.text.starts_with(b)
-                            || x.text.starts_with(b) && y.text.starts_with(a)
-                    }) {
-                        score += 0.5 * (row[pair[0]] + row[pair[1]])
-                    }
+        let mut used = Vec::with_capacity(term_count);
+        let mut scores: Vec<(usize, f64, usize)> = Vec::with_capacity(active.len());
+        for (slot, &i) in active.iter().enumerate() {
+            let row = &row_data[slot * term_count..(slot + 1) * term_count];
+            used.clear();
+            let mut sum = 0.;
+            for (j, t) in terms.iter().enumerate() {
+                sum += row[j];
+                if t.phrase && row[j] > 0. {
+                    used.push(j);
                 }
-                if !wanted.is_disjoint(&tables.symbols[i]) {
-                    score = score * 1.6 + 4.
+            }
+            let mut score = sum * (0.35 + 0.65 * used.len() as f64 / phrase_count as f64);
+            for pair in used.windows(2) {
+                let a = &terms[pair[0]].text;
+                let b = &terms[pair[1]].text;
+                if tables.heads[i].windows(2).any(|pair| {
+                    let (Some(x), Some(y)) = (tables.words.get(pair[0]), tables.words.get(pair[1]))
+                    else {
+                        return false;
+                    };
+                    x.text.starts_with(a) && y.text.starts_with(b)
+                        || x.text.starts_with(b) && y.text.starts_with(a)
+                }) {
+                    score += 0.5 * (row[pair[0]] + row[pair[1]])
                 }
-                (i, score * self.sections[i].prior, row)
-            })
-            .collect();
-        scores.sort_by(|(a, x, _), (b, y, _)| {
-            y.total_cmp(x)
-                .then_with(|| self.sections[*a].id.cmp(&self.sections[*b].id))
-        });
+            }
+            if !wanted.is_disjoint(&tables.symbols[i]) {
+                score = score * 1.6 + 4.
+            }
+            scores.push((i, score * self.sections[i].prior, slot));
+        }
+        let cmp = |a: &(usize, f64, usize), b: &(usize, f64, usize)| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| self.sections[a.0].id.cmp(&self.sections[b.0].id))
+        };
+        if limit < scores.len() {
+            scores.select_nth_unstable_by(limit, cmp);
+            scores.truncate(limit);
+        }
+        scores.sort_by(cmp);
         scores
             .into_iter()
-            .take(limit)
-            .map(|(i, score, parts)| {
-                let matched = expanded
+            .map(|(i, score, slot)| {
+                let parts = row_data[slot * term_count..(slot + 1) * term_count].to_vec();
+                let matched = expanded_words
                     .iter()
                     .filter_map(|&w| {
                         let word = &tables.words[w];
@@ -481,7 +619,7 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn section(s: &str) -> Section {
         Section {
@@ -862,12 +1000,26 @@ mod tests {
         let matched = HashSet::from(["жизнь"]);
         assert_eq!(excerpt(&life.text, &matched, 180), "Жизнь прекрасна");
     }
+
+    #[test]
+    fn stem_ies_pops_at_most_one_trailing_y() {
+        assert_eq!(stem("abyyies"), "abyy");
+        assert_eq!(stem("aayyies"), "aayy");
+        assert_eq!(stem("happyies"), "happy");
+        assert_eq!(stem("yyyies"), "yyy");
+        assert_eq!(stem("yyies"), "yyy");
+        assert_eq!(stem("yies"), "yie");
+        assert_eq!(stem("cities"), "city");
+    }
 }
 
 pub fn excerpt(text: &str, matched: &HashSet<&str>, width: usize) -> String {
     let mut best = "";
     let mut best_score = -1;
     let mut fence = false;
+    let mut hits: HashSet<&str> = HashSet::new();
+    let mut word_buf = String::new();
+    let mut chain_buf = String::new();
     for line in super::lines(text) {
         if line.starts_with("```") {
             fence = !fence;
@@ -877,11 +1029,11 @@ pub fn excerpt(text: &str, matched: &HashSet<&str>, width: usize) -> String {
         if line.is_empty() || line.starts_with('#') || line.starts_with("|---") {
             continue;
         }
-        let mut hits = HashSet::new();
-        scan(line, |word| {
-            let word = stem(word);
-            if matched.contains(word.as_str()) {
-                hits.insert(word);
+        hits.clear();
+        scan_with_buf(line, &mut word_buf, &mut chain_buf, |word| {
+            let word = stem_cow(word);
+            if let Some(&key) = matched.get(word.as_ref()) {
+                hits.insert(key);
             }
         });
         let score = (hits.len() * 2) as i32 - i32::from(fence);
@@ -1019,10 +1171,7 @@ impl Index {
     }
 
     pub fn ranked(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Vec<Hit<'_>> {
-        let mut hits = self.rank(query, None, if kinds.is_some() { usize::MAX } else { count });
-        hits.retain(|hit| kinds.is_none_or(|kinds| kinds.contains(&hit.section.kind)));
-        hits.truncate(count);
-        hits
+        self.rank_filtered(query, None, kinds, count)
     }
 
     fn summary(&self, query: &str, kinds: Option<&[String]>, count: usize) -> Option<Arc<Summary>> {
