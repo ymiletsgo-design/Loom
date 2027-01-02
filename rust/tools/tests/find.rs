@@ -18,7 +18,21 @@ fn localized_find_reads_bom_and_plain_screens_in_one_search() {
         strings.join("Localizable.strings"),
         r#""Sample.Title" = "Shared heading";
 "VoiceChat.Status.Viewers_other" = "%d viewers";
-"VoiceChat.Status.Members_other" = "%d members";"#,
+"VoiceChat.Status.Members_other" = "%d members";
+"PeerInfo.MediaList.Audio_other" = "%d audio files";
+"PeerInfo.MediaList.Links_other" = "%d links";
+"PeerInfo.MediaList.Polls_other" = "%d polls";"#,
+    )
+    .unwrap();
+    fs::write(
+        loom.join("forum.sidebar.loom"),
+        r#"Text(l10nPlural("PeerInfo.MediaList." + (id == 3 ? "Audio" : id == 2 ? "Links" : "Polls"), total))"#,
+    )
+    .unwrap();
+    fs::write(
+        loom.join("unrelated.loom"),
+        r#"VStack { Text("PeerInfo.MediaList."); Text(l10nPlural(other ? "Audio" : "Links", 2)) }
+// Text(l10nPlural("PeerInfo.MediaList." + (pick ? "Audio" : "Polls"), 2))"#,
     )
     .unwrap();
     let source = "import sample\nText(l10n(\"Sample.Title\"))\n";
@@ -59,7 +73,13 @@ fn localized_find_reads_bom_and_plain_screens_in_one_search() {
     for screen in screens {
         assert_eq!(screen.field("imports").as_list().unwrap()[0].as_str(), Some("sample"));
     }
-    for key in ["VoiceChat.Status.Viewers_other", "VoiceChat.Status.Members_other"] {
+    for (key, screen) in [
+        ("VoiceChat.Status.Viewers_other", "calls.groupcall"),
+        ("VoiceChat.Status.Members_other", "calls.groupcall"),
+        ("PeerInfo.MediaList.Audio_other", "forum.sidebar"),
+        ("PeerInfo.MediaList.Links_other", "forum.sidebar"),
+        ("PeerInfo.MediaList.Polls_other", "forum.sidebar"),
+    ] {
         let output = run(key);
         assert!(output.status.success());
         let data = json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap();
@@ -67,7 +87,7 @@ fn localized_find_reads_bom_and_plain_screens_in_one_search() {
         assert_eq!(matches[0].string("key"), Some(key));
         let screens = matches[0].field("screens").as_list().unwrap();
         assert_eq!(screens.len(), 1);
-        assert_eq!(screens[0].string("id"), Some("calls.groupcall"));
+        assert_eq!(screens[0].string("id"), Some(screen));
     }
     fs::write(loom.join("bom.loom"), format!("\u{feff}\u{feff}{source}")).unwrap();
     let double = run("Shared heading");

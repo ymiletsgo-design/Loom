@@ -5,7 +5,7 @@ use crate::{
     protocol::{encode, object},
     runner::strings,
 };
-use loom_compiler::{Lexer, Parser, Token, TokenKind, syntax::Expr};
+use loom_compiler::{BinaryOp, Lexer, Parser, Token, TokenKind, syntax::Expr};
 use loom_strings::canonical;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -65,14 +65,17 @@ pub use matching::matching;
 
 const MAX_INTERPOLATION_DEPTH: usize = 128;
 
-fn collect_plural_branches(expression: Expr, keys: &mut HashSet<String>) {
+fn collect_plural_branches(expression: Expr, prefix: &str, keys: &mut HashSet<String>) {
     match expression {
         Expr::Literal(Value::String(key)) => {
-            keys.insert(key.to_string());
+            let mut full = String::with_capacity(prefix.len() + key.len());
+            full.push_str(prefix);
+            full.push_str(&key);
+            keys.insert(full);
         }
         Expr::Ternary(_, yes, no) => {
-            collect_plural_branches(*yes, keys);
-            collect_plural_branches(*no, keys);
+            collect_plural_branches(*yes, prefix, keys);
+            collect_plural_branches(*no, prefix, keys);
         }
         _ => {}
     }
@@ -135,12 +138,25 @@ fn collect_keys(
             Parser::new(input, false)
         });
         parser.seek(index + 2);
-        if let Ok(expression @ Expr::Ternary(..)) = parser.expr()
+        if let Ok(expression) = parser.expr()
             && tokens
                 .get(parser.place())
                 .is_some_and(|token| matches!(token.kind, TokenKind::Symbol(")" | ",")))
         {
-            collect_plural_branches(expression, plural);
+            match expression {
+                expression @ Expr::Ternary(..) => {
+                    collect_plural_branches(expression, "", plural);
+                }
+                Expr::Binary(BinaryOp::Add, left, right) => {
+                    if let Expr::Literal(Value::String(prefix)) = *left
+                        && prefix.ends_with('.')
+                        && matches!(*right, Expr::Ternary(..))
+                    {
+                        collect_plural_branches(*right, &prefix, plural);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 }
@@ -234,22 +250,26 @@ pub fn find(
     let ok = !found.is_empty();
     let mut screens = vec![];
     if ok {
+        let mut patterns: Vec<_> = found.iter().map(|(key, _)| format!("{key}\"")).collect();
         let plurals = found
             .iter()
             .enumerate()
             .filter_map(|(i, (key, _))| {
                 key.strip_suffix("_one")
                     .or_else(|| key.strip_suffix("_other"))
-                    .map(|base| (i, base))
+                    .map(|base| {
+                        let whole = patterns.len();
+                        patterns.push(format!("{base}\""));
+                        let parts = base.rsplit_once('.').map(|(prefix, suffix)| {
+                            let start = patterns.len();
+                            patterns.extend([format!("{prefix}.\""), format!("{suffix}\"")]);
+                            start
+                        });
+                        (i, base, whole, parts)
+                    })
             })
             .collect::<Vec<_>>();
-        let quoted = Quoted::new(
-            found
-                .iter()
-                .map(|(k, _)| *k)
-                .chain(plurals.iter().map(|(_, base)| *base))
-                .map(|k| format!("{k}\"")),
-        );
+        let quoted = Quoted::new(patterns.into_iter());
         let mut packages = BTreeMap::<PathBuf, Vec<usize>>::new();
         for (id, file) in files::screens(root, true) {
             let Some(source) = fs::read(&file)
@@ -262,8 +282,10 @@ pub fn find(
             let mut keys = (0..found.len()).filter(|&i| hits[i]).collect::<Vec<_>>();
             let mut plural_candidates = plurals
                 .iter()
-                .zip(&hits[found.len()..])
-                .filter_map(|(&(i, base), &hit)| hit.then_some((i, base)))
+                .filter_map(|&(i, base, whole, parts)| {
+                    (hits[whole] || parts.is_some_and(|start| hits[start] && hits[start + 1]))
+                        .then_some((i, base))
+                })
                 .peekable();
             let has_plural_candidates =
                 plural_candidates.peek().is_some() && source.contains("l10nPlural");
