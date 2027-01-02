@@ -409,6 +409,17 @@ fn errors_in_imported_declarations_name_the_module_file() {
 }
 
 #[test]
+fn a_page_or_a_segment_bound_to_a_text_or_a_switch_is_reported() {
+    for (page, expected) in [
+        ("state tab: string = \"one\"\nSegments(titles: [\"A\", \"B\"], binding: $tab)", "expected number, got string"),
+        ("state on: bool = true\nSegments(titles: [\"A\", \"B\"], binding: $on)", "expected number, got bool"),
+        ("state page: string = \"one\"\nPager(selection: $page) { Text(\"a\"); Text(\"b\") }", "expected number, got string"),
+    ] {
+        assert_eq!(message(&diagnostic(page)), expected, "{page}");
+    }
+}
+
+#[test]
 fn a_control_bound_to_a_state_of_another_type_is_reported() {
     let page = |view: &str| {
         format!("component Row(on) {{ Toggle(isOn: on) }}\ncomponent Entry(value, kind = \"text\") {{ if kind == \"switch\" {{ Toggle(isOn: value) }} else {{ TextField(\"a\", text: value) }} }}\nstate count: int = 1\nstate level: double = 0.5\nstate name: string = \"a\"\nstate open: bool = false\nstate loose: value = 1\nstate plain = 1\nVStack {{\n    {view}\n}}")

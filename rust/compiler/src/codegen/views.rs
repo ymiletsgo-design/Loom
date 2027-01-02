@@ -989,7 +989,9 @@ impl Codegen<'_> {
                     ));
                 };
                 if is_binding(e, scope) {
-                    props.push(Prop::new(PropKey::Binding, self.binding_slot(e, loc, Some(scope), None)?));
+                    let value = self.binding_slot(e, loc, Some(scope), None)?;
+                    self.check_bound(kind, &value, e, scope, loc)?;
+                    props.push(Prop::new(PropKey::Binding, value));
                 } else {
                     props.push(Prop::new(PropKey::Value, self.prop_value(e, scope)?));
                 }
@@ -1803,7 +1805,7 @@ impl Codegen<'_> {
             NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField => {
                 ("string", &["bool", "int", "double", "number"])
             }
-            NodeKind::Slider => ("number", &["bool", "string"]),
+            NodeKind::Slider | NodeKind::Segments | NodeKind::Hscroll => ("number", &["bool", "string"]),
             _ => return Ok(()),
         };
         if wrong.contains(&name.as_str()) {
