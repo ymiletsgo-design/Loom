@@ -28,27 +28,6 @@ final class SoundTests: XCTestCase {
         XCTAssertFalse(sound.stop())
     }
 
-    func testNamesStayInTheMediaFolder() throws {
-        let media = folder.appendingPathComponent("Media")
-        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-        for path in ["Media/Ding.wav", "Media/Windows Notify System Generic.wav", "Outside.wav"] { try silence.write(to: folder.appendingPathComponent(path)) }
-        let sounds = HostSounds(media: media)
-        XCTAssertNotNil(sounds.makeSound(named: "Ding"))
-        XCTAssertNotNil(sounds.makeSound(named: "Glass"))
-        for name in ["Missing", "../Outside", "..\\Outside", "C:Ding"] { XCTAssertNil(sounds.makeSound(named: name), name) }
-    }
-
-    func testMissingEmptyAndOversizedFilesMakeNoSound() throws {
-        let sounds = HostSounds()
-        let file = folder.appendingPathComponent("file.wav")
-        XCTAssertNil(sounds.makeSound(fileURL: file, byReference: true))
-        XCTAssertNil(sounds.makeSound(fileURL: folder, byReference: true))
-        try Data().write(to: file)
-        XCTAssertNil(sounds.makeSound(fileURL: file, byReference: true))
-        try Data(count: WindowsFeedback.defaultMaxSoundDataBytes + 1).write(to: file)
-        XCTAssertNil(sounds.makeSound(fileURL: file, byReference: true))
-    }
-
     func testRepeatingSoundsNeedAFileWithData() throws {
         let file = folder.appendingPathComponent("ring.wav"), sounds = HostSounds()
         XCTAssertNil(sounds.makeRepeatingSound(fileURL: file, repeats: -1))

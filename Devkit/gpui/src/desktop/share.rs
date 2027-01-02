@@ -1,4 +1,7 @@
-use super::workspace::lines;
+use super::{
+    clipboard::file_path,
+    page_json::{Json, Parts},
+};
 use icu_segmenter::GraphemeClusterSegmenter;
 use safer_ffi::prelude::*;
 use std::{
@@ -28,8 +31,20 @@ struct Content {
 }
 
 impl Content {
-    fn new(text: &str, link: &str, files: &str) -> Option<Self> {
-        let files = lines(files);
+    fn read(items: &str) -> Option<Self> {
+        let (mut texts, mut link, mut files) = (Vec::new(), String::new(), Vec::new());
+        for item in Parts::read(items)?.get("items")?.items()? {
+            let [kind, value]: [String; 2] = item.items()?.iter().map(Json::text).collect::<Option<Vec<_>>>()?.try_into().ok()?;
+            match kind.as_str() {
+                "file" => files.extend(file_path(value.as_bytes())),
+                "uri" if link.is_empty() && value.get(..4).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http")) => link = value,
+                _ => texts.push(value),
+            }
+        }
+        Self::new(&texts.join("\n"), &link, files)
+    }
+
+    fn new(text: &str, link: &str, files: Vec<String>) -> Option<Self> {
         let title = files.first().and_then(|path| path.rsplit('\\').find(|part| !part.is_empty()))
             .or_else(|| {
                 text.split(['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}']).find(|line| {
@@ -118,15 +133,8 @@ fn offer(window: u64, content: Content, id: u32, reply: Reply) -> Result<()> {
 }
 
 #[ffi_export]
-pub fn loom_share_show(
-    id: u32,
-    window: u64,
-    text: char_p::Ref<'_>,
-    link: char_p::Ref<'_>,
-    files: char_p::Ref<'_>,
-    reply: extern "C" fn(u32, bool),
-) -> bool {
-    let Some(content) = Content::new(text.to_str(), link.to_str(), files.to_str()) else { return false };
+pub fn loom_share_show(id: u32, window: u64, items: char_p::Ref<'_>, reply: extern "C" fn(u32, bool)) -> bool {
+    let Some(content) = Content::read(items.to_str()) else { return false };
     let front = HWND::GetForegroundWindow().map_or(0, |front| front.ptr() as u64);
     (window == 0 || window == front) && loom_win32_shell::show_share(front).and_then(|()| offer(front, content, id, reply)).is_ok()
 }
@@ -146,15 +154,28 @@ mod tests {
     }
 
     #[test]
+    fn items_become_text_a_link_and_files() {
+        let shared = |items: &str| Content::read(&format!(r#"{{"items": [{items}]}}"#));
+        let (link, other) = (r#"["uri", "https://telegram.org/blog"]"#, r#"["uri", "mailto:a@example.org"]"#);
+        let content = shared(&format!(r#"["text", "\n \nFirst\r\nsecond"], {other}, {link}, {link}"#)).unwrap();
+        assert_eq!(content.link, "https://telegram.org/blog");
+        assert_eq!(content.text, "\n \nFirst\r\nsecond\nmailto:a@example.org\nhttps://telegram.org/blog");
+        let content = shared(r#"["text", "caption"], ["file", "file:///C:/folder/a%20%231.txt"], ["file", "https://telegram.org/blog"]"#).unwrap();
+        assert_eq!((content.text.as_str(), content.link.as_str()), ("caption", ""));
+        assert_eq!(content.files, [r"C:\folder\a #1.txt"]);
+        assert!(shared("").is_none() && shared(r#"["text"]"#).is_none() && Content::read("").is_none());
+    }
+
+    #[test]
     fn share_titles_prefer_a_filename_then_a_nonblank_line_then_the_link() {
         let link = "https://telegram.org/blog";
         let text = "\n \nFirst\r\nsecond\nmailto:a@example.org\nhttps://telegram.org/blog";
-        assert_eq!(Content::new(text, link, "").unwrap().title, "First");
-        assert_eq!(Content::new(" \u{200D}\nReport", "", "").unwrap().title, "Report");
-        assert_eq!(Content::new("", link, "").unwrap().title, link);
-        assert_eq!(Content::new("caption", link, "C:\\folder\\a #1.txt\nC:\\b.txt").unwrap().title, "a #1.txt");
-        assert_eq!(Content::new("\u{a0}\u{2028}  One 👋 \u{85}two", "", "").unwrap().title, "  One 👋 ");
-        assert!(Content::new(" \n", "", "").is_none());
+        assert_eq!(Content::new(text, link, vec![]).unwrap().title, "First");
+        assert_eq!(Content::new(" \u{200D}\nReport", "", vec![]).unwrap().title, "Report");
+        assert_eq!(Content::new("", link, vec![]).unwrap().title, link);
+        assert_eq!(Content::new("caption", link, vec![r"C:\folder\a #1.txt".into(), r"C:\b.txt".into()]).unwrap().title, "a #1.txt");
+        assert_eq!(Content::new("\u{a0}\u{2028}  One 👋 \u{85}two", "", vec![]).unwrap().title, "  One 👋 ");
+        assert!(Content::new(" \n", "", vec![]).is_none());
     }
 
     #[test]

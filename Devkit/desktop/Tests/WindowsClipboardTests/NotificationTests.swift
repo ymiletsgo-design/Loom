@@ -1,5 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 import XCTest
@@ -43,7 +44,7 @@ final class NotificationTests: XCTestCase {
         center.setCategories([PlatformNotificationCategory(identifier: "message", reply: reply)])
 
         let desktop = (0..<3).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
-        let script = try XCTUnwrap(SharedContent([.file(desktop.appendingPathComponent("windows/notifications.ps1"))]).files.first)
+        let script = try XCTUnwrap(HostPasteboard.windowsPath(desktop.appendingPathComponent("windows/notifications.ps1")))
         func drive(_ step: String, _ title: String, _ text: String = "") throws {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: #"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#)

@@ -6,21 +6,20 @@ import PlatformServices
 
 final class HostScreenShare: PlatformListedScreenSharing {
     private static let lock = NSLock()
-    private static var listed: (screens: [PlatformShareSource], windows: [PlatformShareSource]) = ([], [])
+    private static var listed: [PlatformShareSource] = []
 
     func currentSources() -> (screens: [PlatformShareSource], windows: [PlatformShareSource]) {
-        Self.lock.withLock {
-            Self.listed = ([], [])
+        let listed = Self.lock.withLock {
+            Self.listed = []
             loom_screen_share_list { source, title in
                 let kind: PlatformShareSource.Kind = source.kind == .screen ? .screen : .window
-                let shared = PlatformShareSource(id: PlatformShareSource.identifier(kind, Int(source.number)), kind: kind, title: String(cString: title),
-                                                 pixelWidth: Int(source.width), pixelHeight: Int(source.height))
-                if kind == .screen { HostScreenShare.listed.screens.append(shared) } else { HostScreenShare.listed.windows.append(shared) }
+                HostScreenShare.listed.append(PlatformShareSource(id: PlatformShareSource.identifier(kind, Int(source.number)), kind: kind, title: String(cString: title),
+                                                                  pixelWidth: Int(source.width), pixelHeight: Int(source.height)))
             }
             return Self.listed
         }
+        return (listed.filter { $0.kind == .screen }, listed.filter { $0.kind == .window })
     }
-
 
     func preview(of id: String, _ settings: PlatformSharePreviewSettings) -> PlatformSharePreview? {
         guard let target = PlatformShareSource.target(of: id), let surface = WindowsPlatform.makeSharePreview() else { return nil }

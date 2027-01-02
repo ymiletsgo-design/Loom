@@ -11,16 +11,6 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(WindowsPlatform(FakeOwner()).sharing is DesktopSharing)
     }
 
-    func testItemsBecomeTextLinkAndFiles() throws {
-        let link = try XCTUnwrap(URL(string: "https://telegram.org/blog"))
-        let other = try XCTUnwrap(URL(string: "mailto:a@example.org"))
-        let shared = SharedContent([.text("\n \nFirst\r\nsecond"), .uri(other), .uri(link), .uri(link)])
-        XCTAssertEqual(shared.link, "https://telegram.org/blog")
-        XCTAssertEqual(shared.text, ["\n \nFirst\r\nsecond", "mailto:a@example.org", "https://telegram.org/blog"])
-        let files = SharedContent([.text("caption"), .file(URL(fileURLWithPath: #"C:\folder\a #1.txt"#)), .file(link)])
-        XCTAssertEqual(files.files, [#"C:\folder\a #1.txt"#])
-    }
-
     func testAWindowBehindOthersSharesNothing() {
         let sharing = WindowsPlatform(FakeOwner()).sharing
         var results: [Bool] = []

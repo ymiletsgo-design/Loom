@@ -15,20 +15,15 @@ final class HostSounds: WindowsSoundHost {
 
     func playSystemSound(fileURL: URL) -> Bool { makeSound(fileURL: fileURL, byReference: true)?.play() ?? false }
 
-    func makeSound(named name: String) -> WindowsSoundPlayback? {
-        var file = [UInt8](repeating: 0, count: loom_sound_open(name, media))
-        return loom_file_picture_copy(&file, file.count) ? HostSound(Data(file)) : nil
-    }
+    func makeSound(named name: String) -> WindowsSoundPlayback? { name.isEmpty ? nil : sound(name, media) }
 
-    func makeSound(fileURL: URL, byReference: Bool) -> WindowsSoundPlayback? { read(fileURL).flatMap(makeSound(data:)) }
+    func makeSound(fileURL: URL, byReference: Bool) -> WindowsSoundPlayback? { sound("", fileURL.path) }
 
-    func makeRepeatingSound(fileURL: URL, repeats: Int) -> WindowsSoundPlayback? {
-        read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
-    }
+    func makeRepeatingSound(fileURL: URL, repeats: Int) -> WindowsSoundPlayback? { sound("", fileURL.path, repeats: Int32(clamping: repeats)) }
 
-    private func read(_ fileURL: URL) -> Data? {
-        guard let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= WindowsFeedback.defaultMaxSoundDataBytes else { return nil }
-        return try? Data(contentsOf: fileURL)
+    private func sound(_ name: String, _ place: String, repeats: Int32 = 0) -> HostSound? {
+        var file = [UInt8](repeating: 0, count: loom_sound_open(name, place))
+        return loom_file_picture_copy(&file, file.count) ? HostSound(Data(file), repeats: repeats) : nil
     }
 
     func makeSound(data: Data) -> WindowsSoundPlayback? { data.isEmpty ? nil : HostSound(data) }

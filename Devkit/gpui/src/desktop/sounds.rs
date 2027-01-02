@@ -118,26 +118,31 @@ fn frames(samples: &[f32], channels: usize) -> Option<Frames> {
     (!left.is_empty()).then(|| left.iter().zip(right).map(|(left, right)| [*left, *right]).collect())
 }
 
-fn named(name: &str, folder: &str) -> Option<Vec<u8>> {
+fn file(name: &str, place: &str) -> Option<PathBuf> {
     if name.contains(['\\', '/', ':']) {
         return None;
     }
     let name = match name {
+        "" => return Some(place.into()),
         "Glass" => "Windows Notify System Generic",
         name => name,
     };
-    let folder = match folder {
+    let folder = match place {
         "" => PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Media"),
         folder => folder.into(),
     };
-    let mut file = Vec::new();
-    File::open(folder.join(format!("{name}.wav"))).ok()?.take(MOST_FILE_BYTES + 1).read_to_end(&mut file).ok()?;
-    (1..=MOST_FILE_BYTES).contains(&(file.len() as u64)).then_some(file)
+    Some(folder.join(format!("{name}.wav")))
+}
+
+fn read(file: PathBuf) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(file).ok()?.take(MOST_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (1..=MOST_FILE_BYTES).contains(&(bytes.len() as u64)).then_some(bytes)
 }
 
 #[ffi_export]
-pub fn loom_sound_open(name: char_p::Ref<'_>, data_folders: char_p::Ref<'_>) -> usize {
-    opened(named(name.to_str(), data_folders.to_str()).unwrap_or_default())
+pub fn loom_sound_open(name: char_p::Ref<'_>, place: char_p::Ref<'_>) -> usize {
+    opened(file(name.to_str(), place.to_str()).and_then(read).unwrap_or_default())
 }
 
 #[ffi_export]
@@ -270,7 +275,10 @@ mod tests {
         assert_eq!(sound("Most", &media).map(|file| file.len() as u64), Some(MOST_FILE_BYTES));
         for name in ["Missing", "Empty", "Folder", "More"] {
             assert_eq!(sound(name, &media), None, "{name}");
+            assert_eq!(sound("", &media.join(format!("{name}.wav"))), None, "{name}");
         }
+        fs::write(media.join("Звук.wav"), "Ding").unwrap();
+        assert_eq!(sound("", &media.join("Звук.wav")).unwrap(), b"Ding");
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -143,10 +143,9 @@ impl Task {
 
 #[ffi_export]
 pub fn loom_speech_locales(found: extern "C" fn(char_p::Raw)) {
-    for (locale, _) in dictation(engines().unwrap_or_default()) {
-        if let Ok(locale) = char_p::Box::try_from(locale) {
-            found(locale.as_ref().into());
-        }
+    let locales: Vec<_> = dictation(engines().unwrap_or_default()).into_iter().map(|(locale, _)| locale).collect();
+    if let Ok(locales) = char_p::Box::try_from(locales.join("\n")) {
+        found(locales.as_ref().into());
     }
 }
 
@@ -163,11 +162,11 @@ pub fn loom_speech_open(locale: char_p::Ref<'_>, rate: f64) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_speech_start(id: u32, event: extern "C" fn(u32, LoomSpeechEvent, char_p::Raw)) -> bool {
+pub fn loom_speech_start(id: u32, reply: u32, event: extern "C" fn(u32, LoomSpeechEvent, char_p::Raw)) -> bool {
     let Some(task) = task(id).filter(|task| !task.started.swap(true, SeqCst)) else { return false };
     let send = move |kind, words: &str| {
         if let Ok(words) = char_p::Box::try_from(words.to_owned()) {
-            event(id, kind, words.as_ref().into());
+            event(reply, kind, words.as_ref().into());
         }
     };
     let listen = move || task.listen(chosen(engines().unwrap_or_default(), &task.locale), send);
@@ -377,14 +376,14 @@ mod tests {
         assert!(!loom_speech_supports(locale.as_ref()));
         let (closed, started) = (loom_speech_open(locale.as_ref(), 16_000.0), loom_speech_open(locale.as_ref(), 16_000.0));
         loom_speech_close(closed);
-        assert!(!loom_speech_start(closed, event));
-        assert!(loom_speech_start(started, event) && !loom_speech_start(started, event));
+        assert!(!loom_speech_start(closed, 7, event));
+        assert!(loom_speech_start(started, 8, event) && !loom_speech_start(started, 9, event));
         let begun = Instant::now();
         while lock(&ENDED).is_empty() && begun.elapsed() < LONGEST {
             thread::sleep(Duration::from_millis(5));
         }
         loom_speech_close(started);
-        assert_eq!(*lock(&ENDED), [(started, LoomSpeechEvent::Failed)]);
+        assert_eq!(*lock(&ENDED), [(8, LoomSpeechEvent::Failed)]);
         assert!(task(started).is_none());
     }
 

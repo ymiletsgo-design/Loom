@@ -5,32 +5,20 @@ import HostInput
 import PlatformServices
 import PlatformWindows
 
-struct SharedContent {
-    var link = ""
-    var text: [String] = []
-    var files: [String] = []
-
-    init(_ items: [DesktopSharePayloadItem]) {
-        for item in items {
-            switch item {
-            case let .text(string): text.append(string)
-            case let .uri(url) where link.isEmpty && url.scheme?.lowercased().hasPrefix("http") == true: link = url.absoluteString
-            case let .uri(url): text.append(url.absoluteString)
-            case let .file(url): files += [HostPasteboard.windowsPath(url)].compactMap { $0 }
-            }
-        }
-    }
-}
-
 final class HostShare: DesktopShareTransport {
     private static let replies = HostReplies<Bool>()
 
     func showShareUI(_ request: DesktopShareRequest, for window: AnyObject, completion: @escaping (Bool) -> Void) {
-        let content = SharedContent(request.items)
+        let items = request.items.map {
+            switch $0 {
+            case let .text(text): ["text", text]
+            case let .uri(url): ["uri", url.absoluteString]
+            case let .file(url): ["file", url.absoluteString]
+            }
+        }
         let id = Self.replies.add(completion)
         let windowHandle = (window as? WindowsParentWindow)?.windowHandle ?? 0
-        let shown = loom_share_show(id, windowHandle, content.text.joined(separator: "\n"), content.link,
-                                    content.files.joined(separator: "\n")) { id, shared in
+        let shown = loom_share_show(id, windowHandle, HostWebText.json(["items": items]) ?? "") { id, shared in
             WindowsPlatform.onMain { HostShare.replies.answer(id, shared) }
         }
         if !shown { Self.replies.answer(id, false) }

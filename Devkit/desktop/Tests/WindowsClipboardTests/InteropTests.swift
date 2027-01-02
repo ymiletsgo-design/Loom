@@ -103,7 +103,7 @@ final class InteropTests: XCTestCase {
         try files.createDirectory(at: source, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         try files.createDirectory(at: target, withIntermediateDirectories: true)
-        func native(_ url: URL) throws -> String { try XCTUnwrap(SharedContent([.file(url)]).files.first) }
+        func native(_ url: URL) throws -> String { try XCTUnwrap(HostPasteboard.windowsPath(url)) }
         func run(_ step: String) throws {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: #"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"#)

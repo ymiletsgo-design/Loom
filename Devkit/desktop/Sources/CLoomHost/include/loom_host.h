@@ -518,8 +518,7 @@ void loom_keyboard_observe(void (*_Nonnull changed)(void));
 bool loom_dialog_show(uint32_t id, uint64_t owner, const char *_Nonnull request, void (*_Nonnull event)(uint32_t id, uint32_t kind, const char *_Nonnull text));
 void loom_dialog_cancel(uint32_t id);
 char *_Nullable loom_file_association(const char *_Nonnull value, bool extension, char *_Nullable (*_Nonnull reply)(const char *_Nonnull text));
-bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull text, const char *_Nonnull link, const char *_Nonnull files,
-                     void (*_Nonnull reply)(uint32_t id, bool shared));
+bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull items, void (*_Nonnull reply)(uint32_t id, bool shared));
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
 int32_t loom_capability_access(const char *_Nonnull name);
@@ -540,10 +539,10 @@ typedef struct { const float *_Nonnull data; size_t length; } LoomSpeechSamples;
 typedef enum : uint32_t {
     LoomSpeechPartial, LoomSpeechPhrase, LoomSpeechStopped, LoomSpeechFailed,
 } __attribute__((enum_extensibility(closed))) LoomSpeechEvent;
-void loom_speech_locales(void (*_Nonnull found)(const char *_Nonnull locale));
+void loom_speech_locales(void (*_Nonnull found)(const char *_Nonnull locales));
 bool loom_speech_supports(const char *_Nonnull locale);
 uint32_t loom_speech_open(const char *_Nonnull locale, double rate);
-bool loom_speech_start(uint32_t id, void (*_Nonnull event)(uint32_t id, LoomSpeechEvent event, const char *_Nonnull text));
+bool loom_speech_start(uint32_t id, uint32_t reply, void (*_Nonnull event)(uint32_t reply, LoomSpeechEvent event, const char *_Nonnull text));
 void loom_speech_write(uint32_t id, LoomSpeechSamples samples);
 void loom_speech_finish(uint32_t id);
 void loom_speech_close(uint32_t id);

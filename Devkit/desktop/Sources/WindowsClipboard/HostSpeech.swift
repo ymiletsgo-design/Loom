@@ -1,20 +1,12 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformServices
 
 final class HostSpeech: PlatformSpeech {
-    private static let lock = NSLock()
-    private static var locales: [String] = []
-
     var isSupported: Bool { !supportedLocales.isEmpty }
-    var supportedLocales: [String] {
-        Self.lock.withLock {
-            Self.locales = []
-            loom_speech_locales { HostSpeech.locales.append(String(cString: $0)) }
-            return Self.locales
-        }
-    }
+    var supportedLocales: [String] { HostText.read(loom_speech_locales)?.split(separator: "\n").map(String.init) ?? [] }
 
     func requestAuthorization(_ completion: @escaping (Bool) -> Void) { completion(isSupported) }
     func isAvailable(locale: String, requiresOnDevice: Bool) -> Bool { loom_speech_supports(locale) }
@@ -32,40 +24,32 @@ final class HostSpeechRecognizer: PlatformSpeechRecognizer {
 }
 
 private final class HostSpeechTask: PlatformSpeechTask {
-    private static let lock = NSLock()
-    private static var handlers: [UInt32: (PlatformSpeechEvent) -> Void] = [:]
+    private static let events = HostReplies<(LoomSpeechEvent, String)>()
     let audioLimit: TimeInterval? = nil
     private let id: UInt32
+    private var reply: UInt32 = 0
 
     init(_ id: UInt32) { self.id = id }
 
     deinit { cancel() }
 
     func start(_ handler: @escaping (PlatformSpeechEvent) -> Void) {
-        Self.lock.withLock {
-            guard loom_speech_start(id, { HostSpeechTask.receive($0, $1, String(cString: $2)) }) else { return }
-            Self.handlers[id] = handler
+        guard reply == 0 else { return }
+        reply = Self.events.add { event, text in
+            handler(event == .partial || event == .phrase ? .transcript(text, confidence: nil, isFinal: event == .phrase) : .ended(event == .stopped ? .stopped : .failed))
         }
+        let started = loom_speech_start(id, reply) { reply, event, text in
+            let said = (event, String(cString: text))
+            WindowsPlatform.onMain { event == .partial || event == .phrase ? HostSpeechTask.events.send(reply, said) : HostSpeechTask.events.answer(reply, said) }
+        }
+        if !started { Self.events.remove(reply) }
     }
 
     func append(_ samples: [Float]) { loom_speech_samples(id, samples, samples.count) }
     func endAudio() { loom_speech_finish(id) }
     func cancel() {
         loom_speech_close(id)
-        _ = Self.lock.withLock { Self.handlers.removeValue(forKey: id) }
-    }
-
-    private static func receive(_ id: UInt32, _ event: LoomSpeechEvent, _ text: String) {
-        WindowsPlatform.onMain {
-            let handler = Self.lock.withLock { Self.handlers[id] }
-            switch event {
-            case .partial: handler?(.transcript(text, confidence: nil, isFinal: false))
-            case .phrase: handler?(.transcript(text, confidence: nil, isFinal: true))
-            case .stopped, .failed:
-                _ = Self.lock.withLock { Self.handlers.removeValue(forKey: id) }
-                handler?(.ended(event == .stopped ? .stopped : .failed))
-            }
-        }
+        Self.events.remove(reply)
     }
 }
 #endif
