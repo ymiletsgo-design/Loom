@@ -180,7 +180,7 @@ impl TooltipState {
             return;
         }
         self.point = point;
-        let ready = self.shown;
+        let ready = self.shown && !self.is_left;
         self.dismiss();
         self.target = target;
         if target.is_none() {
@@ -483,6 +483,24 @@ mod tests {
 
         s.advance(16.2);
         assert!(!s.is_shown());
+    }
+
+    #[test]
+    fn moving_to_another_view_after_the_first_left_waits_for_the_delay() {
+        let first = InstanceId(1);
+        let second = InstanceId(2);
+        let mut s = TooltipState::default();
+        s.aim(Some(first), Some(Point { x: 20., y: 20. }), 0.);
+        s.advance(1.1);
+        assert_eq!(s.current(|_| Some("First")).map(|tip| tip.text), Some("First"));
+        s.follow(|_, _| false);
+        assert_eq!(s.current(|_| Some("First")), None);
+        s.aim(Some(second), Some(Point { x: 20., y: 70. }), 1.2);
+        assert!(!s.is_shown());
+        assert_eq!(s.next_due(), Some(2.2));
+        assert_eq!(s.current(|_| Some("Second")), None);
+        s.advance(2.2);
+        assert_eq!(s.current(|_| Some("Second")).map(|tip| tip.text), Some("Second"));
     }
 
     #[test]

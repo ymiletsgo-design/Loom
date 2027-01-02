@@ -4593,10 +4593,11 @@ impl<'doc> Page<'doc> {
             return Ok(());
         }
         self.sync_controls()?;
-        if let Some(state) = &mut self.interaction
-            && let Some(tips) = &mut state.controls.tips
+        if let Some(Interaction { controls, view, .. }) = self.interaction.as_deref_mut()
+            && let Some(tips) = &mut controls.tips
         {
             tips.advance(now);
+            tips.follow(|id, point| view.is_over(id, point));
         }
         Ok(())
     }

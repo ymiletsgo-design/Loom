@@ -3245,13 +3245,23 @@ impl ControlPage {
     }
 
     pub fn is_over(&mut self, identity: crate::identity::InstanceId, point: Point) -> bool {
-        let Some((index, scene)) = self.find(identity).zip(self.scene()) else {
+        let Some(scene) = self.scene() else {
             return false;
         };
-        let size = scene.tree.nodes[index as usize].frame;
-        super::hit::HitWalk::default()
-            .point_inside(&scene.tree, scene.root, index, point)
-            .is_some_and(|p| (0.0..size.width).contains(&p.x) && (0.0..size.height).contains(&p.y))
+        let (tree, targets) = (&scene.tree, &*scene.targets);
+        let hit = super::hit::HitWalk::default().first(tree, scene.root, point, |hit| {
+            targets
+                .get(hit.instance as usize)
+                .is_some_and(|t| t.tooltip.is_some())
+                && !super::batch::is_hidden(tree.nodes, hit.instance)
+        });
+        let Some(hit) = hit else {
+            return false;
+        };
+        let target = targets[hit.instance as usize];
+        let matched = target.identity == identity && !target.control.busy;
+        drop(scene);
+        matched && !self.tooltip_text(hit.instance).is_empty()
     }
 
     pub fn tooltip_for_identity(

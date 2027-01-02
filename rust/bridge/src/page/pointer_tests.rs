@@ -303,6 +303,65 @@ fn clicks_and_hover_outside_a_masked_view_do_not_hit_clipped_children() {
 }
 
 #[test]
+fn a_tooltip_hides_when_clipped_busy_or_covered_and_waits_for_the_next_view() {
+    let mut view = Pointer::load(test_document(r#"
+        state busy = false
+        state cover = false
+        state shift = 0.0
+        state tip = "Box"
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 10, height: 10).offset(x: shift, y: 90).animation(duration: 0.5)
+            VStack(alignment: .leading) {
+                Rect().frame(width: 100, height: 60).offset(x: shift, y: 0).animation(duration: 0.5).tooltip(tip).busy(busy)
+            }.frame(width: 100, height: 60, alignment: .leading).clip()
+            if cover { Rect().frame(width: 100, height: 60).tooltip("Cover") }
+            Rect().frame(width: 60, height: 20).offset(x: 0, y: 70).tooltip("Second")
+        }.frame(width: 120, height: 100)
+    "#), Trust::App, 120., 100.);
+    view.page.set_keeps_tooltip(true);
+
+    let reset = |view: &mut Pointer| {
+        view.surface.now += 2.;
+        view.set(0, Input::Bool(false));
+        view.set(1, Input::Bool(false));
+        view.set(2, Input::Double(0.));
+        view.set(3, Input::Text("Box"));
+        view.page.leave_tooltip();
+    };
+
+    for (slot, value, label) in [
+        (0, Input::Bool(true), "busy"),
+        (1, Input::Bool(true), "covered"),
+        (3, Input::Text(""), "empty"),
+    ] {
+        reset(&mut view);
+        view.hover(at(80., 30.));
+        view.surface.now += 1.1;
+        view.set(2, Input::Double(10.));
+        assert_eq!(view.page.tooltip().map(|tip| tip.text), Some("Box"), "{label} before");
+        view.surface.now += 0.01;
+        view.set(slot, value);
+        assert_eq!(view.page.tooltip(), None, "{label} after");
+        view.surface.now += 0.01;
+        view.hover(at(20., 80.));
+        assert_eq!(view.page.tooltip(), None, "{label} next waits");
+        view.surface.now += 1.1;
+        view.page.step(&[], &[], view.surface, &mut Host).unwrap();
+        assert_eq!(view.page.tooltip().map(|tip| tip.text), Some("Second"), "{label} next shows");
+    }
+
+    reset(&mut view);
+    view.hover(at(80., 30.));
+    view.surface.now += 0.97;
+    view.set(2, Input::Double(10.));
+    view.surface.now += 0.02;
+    view.set(0, Input::Bool(true));
+    view.surface.now += 0.02;
+    view.page.step(&[], &[], view.surface, &mut Host).unwrap();
+    assert_eq!(view.page.tooltip(), None);
+}
+
+#[test]
 fn a_change_of_theme_keeps_pointer_backgrounds_in_the_new_palette() {
     let mut view = Pointer::open(fixture!("theme-switch-keeps-pointer-backgrounds-in-the-new-palette"));
     let wear = |view: &mut Pointer, dark| {
