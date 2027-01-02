@@ -25,23 +25,14 @@ public extension LoomPageView {
 
     func rowViewport(in scope: String) -> (offset: CGFloat, height: CGFloat, limit: CGFloat)? {
         guard let scroll = scrollView(scope) else { return nil }
-        #if LOOM_PORTABLE
-        if let element = scroll as? Element, element.kind == .hscroll { return nil }
-        #endif
         return (scroll.scrollOffset.y, scroll.frame.height, scroll.maxScrollOffset)
     }
 
     var pageScroll: (any LoomScrollMetrics)? {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView { return view.firstScroll() }
-        #endif
         return LoomPageScroll(rowSession?.handle)
     }
 
     var isScrolledByReveal: Bool {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView { return view.isPlacingMinimalReveal }
-        #endif
         return rowSession?.handle?.observe([.string("movedByReveal"), .null])?.firstFlag == true
     }
 
@@ -137,9 +128,6 @@ public extension LoomPageView {
     }
 
     func scrollView(_ name: String) -> (any LoomScrollMetrics)? {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView { return view.scrollElement(id: name) ?? view.element(id: name).flatMap { $0.kind == .hscroll ? $0 : nil } }
-        #endif
         return LoomPageScroll(rowSession?.handle, target: .string(name))
     }
 
