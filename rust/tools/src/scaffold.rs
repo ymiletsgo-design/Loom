@@ -5,8 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 pub fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String> {
-    if !matches!(kind, "screen" | "component" | "plugin") {
-        return Err("choose screen, component or plugin".into());
+    if !matches!(kind, "screen" | "component") {
+        return Err("choose screen or component".into());
     }
     if !files::valid_id(name)
         || matches!(
@@ -28,9 +28,6 @@ pub fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String>
         symbol.insert_str(0, "Loom")
     }
     let mut main = String::from("state label = \"Preview\"\n");
-    if kind == "plugin" {
-        main.push_str(&format!("meta plugin = \"{name}\"\n"))
-    }
     let body = r#"Text(label).id("title")"#;
     if kind == "component" {
         if loom_compiler::NodeKind::named(&symbol).is_some()
@@ -46,7 +43,7 @@ pub fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String>
     } else {
         main.push_str(&format!("VStack {{ {body} }}.id(\"root\")\n"))
     }
-    let mut files=vec![
+    Ok(vec![
         (format!("{name}.loom"),main),
         (format!("{name}.test.loom"),r#"test "renders the fixture" { expect(element("title").visible); expect(element("title").text == "Example") }
 "#.to_owned()),
@@ -55,16 +52,7 @@ pub fn contents(kind: &str, name: &str) -> Result<Vec<(String, String)>, String>
   "scenarios": {"dark": {"theme": "dark"}}
 }
 "#.to_owned())
-    ];
-    if kind == "plugin" {
-        files.push((
-            format!("{symbol}Plugin.swift"),
-            include_str!("../resources/plugin.template")
-                .replace(r"\(symbol)", &symbol)
-                .replace(r"\(name)", name),
-        ))
-    }
-    Ok(files)
+    ])
 }
 
 fn existing_alias(path: &Path) -> &Path {
@@ -120,7 +108,7 @@ pub fn command(args: &[String]) -> Result<String, String> {
 }
 
 pub fn usage(program: &str) -> String {
-    format!("Usage: {program} new <screen|component|plugin> [path] [--json]")
+    format!("Usage: {program} new <screen|component> [path] [--json]")
 }
 
 pub(crate) fn command_with_usage(args: &[String], portable: bool) -> Result<String, (u8, String)> {
@@ -183,7 +171,7 @@ mod tests {
 
     #[test]
     fn portable_new_usage_depends_on_parsed_positionals() {
-        let usage = "Usage: loomc new <screen|component|plugin> [path] [--json]";
+        let usage = "Usage: loomc new <screen|component> [path] [--json]";
         let arity = "wrong number of arguments for loomc new. Run loomc help.";
         for args in [&[][..], &["--repo", "project"], &["screen", "a", "b"]] {
             assert_eq!(error(args, true), (2, usage.into()));
@@ -197,7 +185,7 @@ mod tests {
         for (arg, message) in [
             ("--repo", "--repo requires one value"),
             ("--bad", "unknown option --bad for loomc new"),
-            ("unknown", "choose screen, component or plugin"),
+            ("unknown", "choose screen or component"),
         ] {
             assert_eq!(error(&[arg], true), (1, message.into()));
         }
