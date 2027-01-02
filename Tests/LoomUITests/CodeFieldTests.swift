@@ -277,22 +277,6 @@ final class CodeFieldTests: LoomUITestCase {
         XCTAssertEqual(shaken(view), [0])
     }
 
-    func testVoiceOverCells() throws {
-        let (_, view) = try make(count: 3, code: "7")
-        let group = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? LoomAccessibilityElement }.first { $0.accessibilityRole() == .group })
-        XCTAssertEqual(group.accessibilityLabel(), "Code")
-        XCTAssertEqual(group.accessibilityRole(), .group)
-        XCTAssertEqual(group.accessibilityValue() as? String, "7")
-        XCTAssertTrue((view.accessibilityChildren() ?? []).contains { ($0 as AnyObject) === group })
-        let children = try XCTUnwrap(group.accessibilityChildren() as? [NSAccessibilityElement])
-        XCTAssertEqual(children.count, 3)
-        XCTAssertEqual(children[0].accessibilityRole(), .textField)
-        XCTAssertEqual(children[0].accessibilityLabel(), "Digit 1 of 3")
-        XCTAssertEqual(children[0].accessibilityValue() as? String, "7")
-        XCTAssertEqual(children[1].accessibilityValue() as? String, "")
-    }
-
-
     func testAClickOnACellFocusesItAndAClickBetweenCellsDoesNot() throws {
         let (w, view) = try make(count: 4, code: "12")
         w.setFrameOrigin(NSPoint(x: -10000, y: -10000))

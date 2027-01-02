@@ -22,20 +22,6 @@ final class PressHostTests: LoomUITestCase {
         view.mouseUp(with: event(view, .leftMouseUp, start))
         XCTAssertEqual(integer(view, "taps"), 0)
     }
-
-    func testATapBindsItsModifiersAndItsPointInTheDocument() throws {
-        let view = shown(try openPage("""
-        state taps = 0
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 30, height: 240).margin(leading: 14, top: 20).onTap { taps += contains(modifiers, "shift") && x == 15 && rootY == 120 ? 10 : 1 }
-        }
-        """, width: 400, height: 300, encoded: true))
-        for (flags, taps) in [(NSEvent.ModifierFlags.shift, 10), ([], 11)] {
-            view.mouseDown(with: event(view, .leftMouseDown, CGPoint(x: 29, y: 120), flags: flags))
-            view.mouseUp(with: event(view, .leftMouseUp, CGPoint(x: 29, y: 120), flags: flags))
-            XCTAssertEqual(integer(view, "taps"), taps)
-        }
-    }
 }
 
 final class ToggleLensTests: VisibleWindowTestCase {

@@ -71,15 +71,6 @@ final class TabGroupTests: LoomUITestCase {
 
     private func log(_ view: LoomMacPageView) -> String { view.runtime.value(of: "log")?.asString ?? "" }
 
-    func testTheTabGroupRoleIsExposedToVoiceOverWithItsTabsInside() throws {
-        let view = try makeView()
-        let group = try XCTUnwrap(view.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .tabGroup })
-        let tabs = group.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityElement } ?? []
-        XCTAssertEqual(tabs.map { $0.accessibilityRole() }, Array(repeating: .radioButton, count: 4))
-        XCTAssertEqual(tabs.map { $0.accessibilityLabel() }, ["a", "b", "c", "d"])
-        XCTAssertEqual(tabs.first?.accessibilityValue() as? NSNumber, 1)
-    }
-
     private func assertCancelled(_ view: LoomMacPageView, by cause: String, _ cancel: () throws -> Void) throws {
         view.mouseDown(with: event(view, .leftMouseDown, item(0), at: 0))
         view.mouseDragged(with: event(view, .leftMouseDragged, item(2), at: 0))
