@@ -181,20 +181,6 @@ public extension LoomView {
         if gradientSpaceStore.remove(name) { gradientSpaceDidChange(name) }
     }
 
-    func autoscroll(_ element: Element, with event: LoomInputEvent) { autoscroll(element, with: event, atMost: .infinity) }
-
-    private func autoscroll(_ element: Element, with event: LoomInputEvent, atMost step: CGFloat) {
-        LoomDragScroll.timer = nil
-        guard window != nil, isRendered(element), element.maxScrollOffset > 0 else { return }
-        let y = convert(event.locationInWindow, from: nil).y, frame = rect(of: element), bars = element.styleScrollerInsets ?? (scrollerInsets.top, scrollerInsets.bottom)
-        let past = LoomDragScroll.past(y, top: frame.minY + max(element.contentInsetTop, bars.top), bottom: frame.maxY - max(element.contentInsetBottom, bars.bottom))
-        guard past != 0 else { return }
-        let before = element.scrollPosition
-        scrollByUser(element, by: min(step, max(-step, past)))
-        if element.scrollPosition != before { didAutoscroll(element) }
-        LoomDragScroll.keep { [weak self, weak element] in element.map { self?.autoscroll($0, with: event, atMost: 24) } }
-    }
-
     @discardableResult
     func scroll(id: String, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
         updateIfPending()

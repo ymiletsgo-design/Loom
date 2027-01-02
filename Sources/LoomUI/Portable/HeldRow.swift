@@ -109,12 +109,6 @@ public extension LoomPageView {
     }
 
     func autoscroll(in scope: String, with event: LoomInputEvent, atMost step: CGFloat = .infinity) {
-        #if LOOM_PORTABLE
-        if let view = self as? LoomView {
-            view.scrollElement(id: scope).map { view.autoscroll($0, with: event) }
-            return
-        }
-        #endif
         LoomDragScroll.timer = nil
         guard window != nil, let session = rowSession,
               session.handle?.observe([.string("scrollFlight"), .string(scope), .double(convert(event.locationInWindow, from: nil).y), .double(step)]) != nil else { return }

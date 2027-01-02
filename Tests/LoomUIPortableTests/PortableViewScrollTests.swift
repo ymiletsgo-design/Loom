@@ -20,10 +20,9 @@ final class PortableViewScrollTests: XCTestCase {
     }
 
     func testADragHeldPastAnEdgeScrollsUntilItsEnd() throws {
-        let window = LoomViewWindow(size: CGSize(width: 200, height: 120)), view = LoomView(document: try LoomCompiler.compile("ScrollView { Rect().frame(width: 200, height: 4000) }.fillWidth().fillHeight().id(\"list\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 120)), view = LoomView(document: try LoomCompiler.compile("ScrollView { Rect().frame(width: 200, height: 4000) }.scrollerInsets(bottom: 40).fillWidth().fillHeight().id(\"list\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
         window.root.addSubview(view)
         view.setScrollInsets(top: 30, bottom: 0)
-        view.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 40, right: 0)
         view.updateNow()
         let list = try XCTUnwrap(view.element(withId: "list"))
         func event(_ kind: LoomEventKind, _ y: CGFloat) -> InputEventStub { InputEventStub(kind, in: window, at: CGPoint(x: 100, y: y)) }
@@ -34,15 +33,16 @@ final class PortableViewScrollTests: XCTestCase {
         }
         func rest() { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
         view.scroll(list, by: 2000)
+        view.updateNow()
         for (y, step, next) in [(60, 0, 0), (20, -10, -10), (90, 10, 10), (-470, -500, -24), (580, 500, 24), (60, 0, 0)] as [(CGFloat, CGFloat, CGFloat)] {
-            XCTAssertEqual(moved { view.autoscroll(list, with: event(.primaryDragged, y)) }, step, accuracy: 0.5, "\(y)")
+            XCTAssertEqual(moved { view.autoscroll(in: "list", with: event(.primaryDragged, y)) }, step, accuracy: 0.5, "\(y)")
             let held = moved(rest)
             XCTAssertTrue(next == 0 ? held == 0 : (1...5).contains((held / next).rounded()), "\(y) \(held)")
         }
-        view.autoscroll(list, with: event(.primaryDragged, 90))
+        view.autoscroll(in: "list", with: event(.primaryDragged, 90))
         _ = window.send(event(.primaryUp, 90))
         XCTAssertEqual(moved(rest), 0)
-        view.autoscroll(list, with: event(.primaryDragged, 90))
+        view.autoscroll(in: "list", with: event(.primaryDragged, 90))
         view.removeFromSuperview()
         XCTAssertEqual(moved(rest), 0)
     }
