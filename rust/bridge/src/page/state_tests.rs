@@ -150,6 +150,53 @@ fn a_changed_page_is_laid_out_by_its_host_before_the_display_ticks_again() {
 }
 
 #[test]
+fn a_row_whose_value_arrives_late_reaches_its_place_while_handlers_change_nothing() {
+    use crate::mac_display::{painted_tracks, slide_tests::accept};
+    let document = motion_tests::test_document(r##"
+        meta structuralAnimation = 0.2
+        state value = ""
+        state more = false
+        on refresh() { }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Spacer()
+                HStack(spacing: 0) {
+                    Rect().frame(width: value == "" ? 0 : 19, height: 16)
+                    Rect().fill("#ff0000").frame(width: 7, height: 12).id("next")
+                }
+            }.fillWidth()
+            if more { Rect().frame(width: 20, height: 20) }
+        }.fillWidth()
+    "##);
+    let mut played = Vec::new();
+    for quiet in 0..4 {
+        let page = motion_tests::hosted(host::tests::hosted_document(&document, 1));
+        let display = std::cell::Cell::new(0);
+        let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
+        let render = |now: f64| {
+            let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
+            ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        };
+        let send = |event: &[Vec<u8>]| ask(page, &[text("send"), num(1.), list(event)]).unwrap();
+        render(0.);
+        show(0.);
+        send(&[int(0), int(0), text("On")]);
+        send(&[int(0), int(1), vec![2]]);
+        render(1.);
+        let first = show(0.);
+        assert_eq!(first & 4, 4);
+        assert!(painted_tracks(page).contains(&5));
+        for _ in 0..quiet { send(&[int(1), text("refresh"), list(&[])]); }
+        let frames: [u32; 4] = [1.05, 1.1, 1.15, 1.21].map(show);
+        assert!(painted_tracks(page).is_empty(), "{quiet} {frames:?}");
+        played.push(frames);
+        assert!(crate::free(page));
+        assert!(crate::free(display.get()));
+    }
+    assert!(played.iter().all(|frames| *frames == played[0]), "{played:?}");
+}
+
+#[test]
 fn the_direct_mac_host_defers_new_images_until_the_display_settles() {
     use crate::mac_display::slide_tests::accept;
     let document = motion_tests::test_document(r#"Image("peer:1").frame(width: 40, height: 40)"#);

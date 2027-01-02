@@ -605,6 +605,7 @@ pub struct Session<'a> {
     revision: u64,
     tree_revision: u64,
     tree_before: u64,
+    changed_revision: u64,
     projected_revision: std::cell::Cell<Option<u64>>,
     projected_dirty: Vec<u32>,
     projected_keys: std::cell::Cell<Option<(u64, Identities)>>,
@@ -1871,6 +1872,7 @@ impl<'a> Session<'a> {
             revision: 1,
             tree_revision: 1,
             tree_before: 1,
+            changed_revision: 1,
             projected_revision: Default::default(),
             projected_dirty: Vec::new(),
             projected_keys: Default::default(),
@@ -2403,6 +2405,10 @@ impl<'a> Session<'a> {
         true
     }
 
+    pub(crate) fn is_unchanged_since(&self, since: u64) -> bool {
+        self.changed_revision <= since
+    }
+
     pub fn elements_unchanged_since(&self, since: u64) -> bool {
         (self.tree_revision..=self.revision).contains(&since)
     }
@@ -2455,6 +2461,9 @@ impl<'a> Session<'a> {
         }
         self.tree_before = std::mem::replace(&mut self.tree_revision, revision);
         let previous = std::mem::replace(&mut self.revision, revision);
+        if self.changed() != Some(&[]) || self.altered().is_some_and(|altered| !altered.is_empty()) {
+            self.changed_revision = revision;
+        }
         let Some(start) = self.projected_revision.get() else { return };
         if previous == start {
             self.projected_dirty.clear();
