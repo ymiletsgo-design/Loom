@@ -434,3 +434,53 @@ fn tab_keeps_its_place_after_removal_before_a_skipped_sibling() {
         }
     }
 }
+
+#[test]
+fn leaving_a_field_by_disabling_hiding_or_tab_clears_its_undo_history() {
+    use loom_runtime::{
+        access::AccessHost,
+        controls::{
+            characters::AsciiCharacters,
+            input_keys::System,
+            keyboard::COMMAND,
+            typing::{Rows, Typed},
+        },
+        layout::{box_model::Size, engine::TextAnswer, page::{TextHost, TextItem}},
+    };
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size { width: item.text.len() as f64 * 8., height: 16. }, reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size { Size::default() }
+    }
+    let undo = Typed::Key { code: 6, letter: Some("z"), flags: COMMAND };
+    for way in ["disabled", "hidden", "tab"] {
+        let modifier = if way == "tab" { "" } else { &format!(".{way}(off)") };
+        let mut view = Pointer::open(&format!(
+            "state draft = \"hello\"\nstate off = false\nVStack {{ TextField(\"Note\", text: $draft){modifier}.frame(width: 200, height: 28).id(\"note\"); Button(\"Next\") {{ }} }}"
+        ));
+        let note = view.named("note");
+        let type_in = |view: &mut Pointer, input| {
+            view.page.type_into(input, &AsciiCharacters, &Rows::default(), System::Linux, view.surface, &mut Host).unwrap();
+        };
+        type_in(&mut view, Typed::Focus(Some(0), None));
+        type_in(&mut view, Typed::Text("!"));
+        assert_eq!(view.state()[0], "hello!");
+        let stale = if way == "tab" {
+            assert_ne!(view.tab(), Some(note));
+            view.page.typing().is_some()
+        } else {
+            view.set(1, Input::Bool(true));
+            assert_eq!(view.focused(), None, "{way}");
+            let stale = view.page.typing().is_some();
+            view.set(1, Input::Bool(false));
+            stale
+        };
+        assert_eq!(view.tab(), Some(note), "{way}");
+        type_in(&mut view, undo);
+        assert_eq!(view.state()[0], "hello!", "{way}");
+        assert!(!stale, "{way}");
+    }
+}

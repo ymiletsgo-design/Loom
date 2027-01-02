@@ -1669,7 +1669,7 @@ fn a_time_that_has_passed_wakes_no_page_again() {
         ("lifted row", rows("", ".onMove(hold: true) {}"), vec![press(50., 20.)], false, 1),
         ("row hidden before it lifts", rows("", ".onMove(hold: true) {}"), vec![press(50., 20.)], true, 1),
         ("files over a hidden list", rows(".onDrop {}", ""), vec![drop], true, 1),
-        ("text over a hidden field", field.to_owned(), text, true, 1),
+        ("text over a hidden field", field.to_owned(), text, true, 0),
         ("bar of a hidden list", rows("", ""), vec![press(196., 190.)], true, 0),
     ] {
         let mut stage = Stage::open(&source);

@@ -6633,6 +6633,11 @@ impl<'doc> Page<'doc> {
             let (live_scrolls, live_cancelled) = interaction.controls.take_live_scrolls();
             let pager_step = interaction.controls.take_pager_step();
             let pending = interaction.controls.pending_field.take().map(|index| inputs[index].event);
+            if inputs.iter().any(|input| matches!(input.event, Input::Traverse { .. })) {
+                let focus = interaction.controls.focus.and_then(|at| self.session.instances().get(at as usize));
+                let focus = focus.map(|node| node.identity);
+                interaction.typing.take_if(|typing| Some(typing.identity) != focus && typing.editor.edit.marked().is_none());
+            }
             let selected;
             let field = if let Some(Input::Field(update)) = pending {
                 Some(update)
@@ -6867,6 +6872,7 @@ impl<'doc> Page<'doc> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
             state.marked_keys.clear();
+            state.typing = None;
             state.controls.set_focus(next);
             let captured = state.controls.capture(&mut self.session);
             self.session.project(|session| {
