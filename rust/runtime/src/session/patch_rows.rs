@@ -581,6 +581,14 @@ fn prev_field_unchanged(
     Ok(false)
 }
 
+fn patched_range(ranges: &[Range<u32>], instance: u32) -> Option<usize> {
+    if instance < ranges.first()?.start || instance >= ranges.last()?.end {
+        return None;
+    }
+    let at = ranges.partition_point(|range| range.end <= instance);
+    (ranges[at].start <= instance).then_some(at)
+}
+
 fn prop_span(instances: &[Instance], range: &Range<u32>) -> Range<usize> {
     let items = &instances[range.start as usize..range.end as usize];
     let mut used = items.iter().map(|i| i.properties).filter(|r| r.count > 0);
@@ -1943,6 +1951,10 @@ impl Session<'_> {
 
         let old_count = self.frame.instances.len();
         let old_next_identity = self.next_identity;
+        let patched_old_ranges: Vec<Range<u32>> = patched_indices
+            .iter()
+            .map(|&idx| tracked[idx].old_start..tracked[idx].old_end)
+            .collect();
         let mut new_ranges: Vec<Range<u32>> = Vec::with_capacity(patched_indices.len());
         let mut kept_new: Vec<Range<u32>> = Vec::new();
         let mut new_next_identity = self.next_identity;
@@ -1958,10 +1970,6 @@ impl Session<'_> {
             };
             let inner_windows = inner_lists.iter().map(|(&id, list)| (id, list.window.carried(list.count, list.items)));
             let inner_windows = inner_windows.collect();
-            let patched_old_ranges: Vec<Range<u32>> = patched_indices
-                .iter()
-                .map(|&idx| tracked[idx].old_start..tracked[idx].old_end)
-                .collect();
             let ids = Identities::resume_ranges(
                 self.next_identity,
                 &self.frame.instances,
@@ -2204,37 +2212,21 @@ impl Session<'_> {
             let mut remaining = crate::values::STRING_BYTES;
             let mut dirty = Vec::new();
             if !patched_indices.is_empty() {
-                let has_new_deps = self.frame.dependencies.len() > marks.consumers;
-                let has_old_deps = patched_indices.iter().any(|&t_idx| {
-                    let old_r = tracked[t_idx].old_start..tracked[t_idx].old_end;
-                    let span = prop_span(&self.frame.instances, &old_r);
+                if self.frame.dependencies.len() > marks.consumers || patched_old_ranges.iter().any(|range| {
+                    let span = prop_span(&self.frame.instances, range);
                     !span.is_empty() && !self.frame.dependencies.within(span).is_empty()
-                });
-                if has_new_deps || has_old_deps {
+                }) {
                     let instances = &self.frame.instances;
                     let old_consumers = marks.consumers;
                     self.frame.dependencies.remap(|index, inst, prop| {
                         if index < old_consumers {
-                            if patched_indices.iter().any(|&t_idx| {
-                                let r = tracked[t_idx].old_start..tracked[t_idx].old_end;
-                                r.contains(&inst)
-                            }) {
-                                None
-                            } else {
-                                Some((inst, prop))
-                            }
-                        } else {
-                            for (&t_idx, new_r) in patched_indices.iter().zip(&new_ranges) {
-                                if new_r.contains(&inst) {
-                                    let off = inst - new_r.start;
-                                    let old_inst = tracked[t_idx].old_start + off;
-                                    let old_start = instances[old_inst as usize].properties.start as usize;
-                                    let new_start = instances[inst as usize].properties.start as usize;
-                                    return Some((old_inst, old_start + (prop - new_start)));
-                                }
-                            }
-                            None
+                            return patched_range(&patched_old_ranges, inst).is_none().then_some((inst, prop));
                         }
+                        let at = patched_range(&new_ranges, inst)?;
+                        let old_inst = patched_old_ranges[at].start + (inst - new_ranges[at].start);
+                        let old_start = instances[old_inst as usize].properties.start as usize;
+                        let new_start = instances[inst as usize].properties.start as usize;
+                        Some((old_inst, old_start + (prop - new_start)))
                     });
                 }
                 let mut kept_cursor = 0usize;
@@ -2707,6 +2699,18 @@ mod tests {
             handlers: Vec::new(),
             root: scroll,
             meta: Default::default(),
+        }
+    }
+
+    #[test]
+    fn patched_ranges_match_a_walk_across_gaps_and_adjacent_rows() {
+        let ranges = [4..8, 8..10, 13..16, 20..21, 21..25, u32::MAX - 2..u32::MAX];
+        for count in 0..=ranges.len() {
+            let patches = &ranges[..count];
+            for instance in (0..32).chain(u32::MAX - 3..=u32::MAX) {
+                let found = patches.iter().position(|range| range.contains(&instance));
+                assert_eq!(patched_range(patches, instance), found);
+            }
         }
     }
 
