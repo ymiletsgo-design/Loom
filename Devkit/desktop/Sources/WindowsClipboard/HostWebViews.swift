@@ -18,15 +18,14 @@ public final class HostWebViews: PlatformWebViews {
 
     public let opensLockedDownPages = false
     public static var makePane: () -> HostWebPane? = { nil }
-    fileprivate static var answers: [UInt64: (Result<Any?, PlatformWebScriptError>) -> Void] = [:]
+    private static let answers = HostReplies<Result<Any?, PlatformWebScriptError>>()
     private static var pages: [UInt32: Open] = [:]
     private static var lastID: UInt32 = 0
-    private static var lastAnswer: UInt64 = 0
     private static let observes: Void = loom_web_observe({ id, key, modifiers in
         HostWebViews.pages[id]?.page?.pane?.pageOffersKey(String(cString: key), modifiers: modifiers) ?? false
     }, { id, kind, number, value, first, second in
         let first = String(cString: first), second = String(cString: second)
-        if kind == .answer { return HostWebViews.answered(number, value != 0 ? .success(HostWebText.value(first)) : .failure(PlatformWebScriptError(first))) }
+        if kind == .answer { return HostWebViews.answers.answer(UInt32(number), value != 0 ? .success(HostWebText.value(first)) : .failure(PlatformWebScriptError(first))) }
         HostWebViews.pages[id]?.page?.receive(kind, number, value, first, second)
     })
     private let folder: String
@@ -56,32 +55,17 @@ public final class HostWebViews: PlatformWebViews {
     }
 
     @discardableResult
-    fileprivate static func ask(_ id: UInt32, _ action: String, _ values: [String: Any], ticket: UInt64 = 0) -> Bool {
-        HostWebText.json(values).map { loom_web_ask(id, ticket, action, $0) } ?? false
+    fileprivate static func ask(_ id: UInt32, _ action: String, _ values: [String: Any], ticket: UInt32 = 0) -> Bool {
+        HostWebText.json(values).map { loom_web_ask(id, UInt64(ticket), action, $0) } ?? false
     }
 
     fileprivate static func ask(_ id: UInt32, _ action: String, _ values: [String: Any], _ answer: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
-        lastAnswer += 1
-        let ticket = lastAnswer
-        answers[ticket] = answer
-        if !ask(id, action, values, ticket: ticket) { answered(ticket, .failure(PlatformWebScriptError("The page is closed."))) }
+        let ticket = answers.add(answer)
+        if !ask(id, action, values, ticket: ticket) { answers.answer(ticket, .failure(PlatformWebScriptError("The page is closed."))) }
     }
-
-    private static func answered(_ ticket: UInt64, _ answer: Result<Any?, PlatformWebScriptError>) { answers.removeValue(forKey: ticket)?(answer) }
 }
 
 public final class HostWebPage: PlatformWebView {
-    private struct Place: Equatable {
-        let window: UInt32
-        let area: CGRect
-        let clip: CGRect
-        let width: CGFloat
-        let covers: [CGRect]
-        let isReachable: Bool
-        let isDark: Bool
-        var scale: CGFloat { width > 0 ? area.width / width : 1 }
-    }
-
     let id: UInt32
     fileprivate private(set) var pane: HostWebPane?
     public private(set) var url: URL?
@@ -90,19 +74,7 @@ public final class HostWebPage: PlatformWebView {
     private var items: (list: [HostWebHistoryItem], current: Int) = ([], 0)
     private let loads = HostWebLoads()
     private let loaders: HostWebLoaders
-    private var place: Place? {
-        didSet {
-            guard place != oldValue else { return }
-            WindowsPlatform.onMain { [weak self] in
-                guard let self, isOpen, shown != place else { return }
-                settle(in: place.map { loom_window_handle($0.window) } ?? 0)
-            }
-        }
-    }
-    private var shown: Place?
     private(set) var hasFocus = false
-    private var focusStep: Int32?
-    private var isMovingFocus = false
 
     fileprivate init(_ id: UInt32, _ loaders: [String: PlatformWebViewSetup.Loader], pane: HostWebPane?, _ handler: @escaping (PlatformWebEvent) -> Void) {
         (self.id, self.pane, self.handler) = (id, pane, handler)
@@ -126,39 +98,20 @@ public final class HostWebPage: PlatformWebView {
     }
 
     public func show(in window: UInt32, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
-        place = Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0, covers: covers, isReachable: isReachable, isDark: pane?.isDark ?? false)
+        place(in: loom_window_handle(window), area: area, clip: clip, under: covers, isReachable: isReachable)
     }
-    public func hide() { place = nil }
 
-    public func focus(step: Int32 = 0) { moveFocus(step) }
-    public func unfocus() { moveFocus(nil) }
-
-    private func moveFocus(_ step: Int32?) {
-        focusStep = step
-        guard !isMovingFocus else { return }
-        isMovingFocus = true
-        WindowsPlatform.onMain { [weak self] in
-            guard let self else { return }
-            isMovingFocus = false
-            guard isOpen else { return }
-            if let focusStep { loom_web_focus(id, focusStep) } else { loom_web_unfocus(id) }
-        }
+    func place(in window: UInt64, area: CGRect, clip: CGRect, under covers: [CGRect] = [], isReachable: Bool = true) {
+        let width = pane?.bounds.width ?? 0
+        loom_web_place_under(id, window, LoomWebArea(area), LoomWebArea(clip), width > 0 ? Double(area.width / width) : 1, covers.map(LoomWebArea.init), covers.count, isReachable, pane?.isDark ?? false)
     }
+
+    public func hide() { place(in: 0, area: .zero, clip: .zero) }
+    public func focus(step: Int32 = 0) { loom_web_focus(id, true, step) }
+    public func unfocus() { loom_web_focus(id, false, 0) }
 
     public func sizeChanged() { handler?(.resized) }
     public func windowChanged() { handler?(.window(pane?.hostWindow)) }
-
-    private func press(_ button: UInt32, at point: CGPoint) {
-        guard let shown else { return }
-        let place = CGPoint(x: (shown.clip.minX - shown.area.minX + point.x) / shown.scale, y: (shown.clip.minY - shown.area.minY + point.y) / shown.scale)
-        WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(button, at: place) }
-    }
-
-    func settle(in window: UInt64) {
-        shown = place
-        guard let place, window != 0 else { return loom_web_hide(id) }
-        loom_web_place_under(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale), place.covers.map(LoomWebArea.init), place.covers.count, place.isReachable, place.isDark)
-    }
 
     fileprivate func receive(_ kind: LoomWebEventKind, _ number: UInt64, _ value: Int32, _ first: String, _ second: String) {
         let answer: (Int32) -> Void = { [id] in loom_web_answer(id, number, $0) }
@@ -200,7 +153,9 @@ public final class HostWebPage: PlatformWebView {
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
         case .left: pane?.pageGaveFocus(back: value != 0)
-        case .pressed: press(UInt32(value), at: CGPoint(x: Int(Int32(truncatingIfNeeded: number >> 32)), y: Int(Int32(truncatingIfNeeded: number))))
+        case .pressed:
+            let place = CGPoint(x: CGFloat(Float(bitPattern: UInt32(number >> 32))), y: CGFloat(Float(bitPattern: UInt32(truncatingIfNeeded: number))))
+            WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(UInt32(value), at: place) }
         }
     }
 

@@ -1,6 +1,7 @@
 use super::{
     dialog_rules::{self, DialogFields, DialogInput},
     file_name::without_variables,
+    page_json::{Json, Parts},
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -145,35 +146,28 @@ fn finish(id: u32, mut event: impl FnMut(u32, u32, char_p::Ref<'_>), paths: Opti
     }
 }
 
-#[ffi_export]
-pub fn loom_dialog_show(
-    id: u32,
-    save: bool,
-    owner: u64,
-    files: bool,
-    folders: bool,
-    multiple: bool,
-    title: char_p::Ref<'_>,
-    button: char_p::Ref<'_>,
-    folder: char_p::Ref<'_>,
-    name: char_p::Ref<'_>,
-    extensions: Option<char_p::Ref<'_>>,
-    types: char_p::Ref<'_>,
-    event: Event,
-) -> bool {
-    let options = (if !files && folders { co::FOS::PICKFOLDERS.raw() } else { 0 })
-        | (if multiple { co::FOS::ALLOWMULTISELECT.raw() } else { 0 });
+fn read(text: &str) -> Option<(bool, DialogFields)> {
+    let parts = Parts::read(text)?;
+    let (word, is) = (|name| parts.text(name).unwrap_or_default(), |name| parts.flag(name) == Some(true));
+    let words = |name| parts.get(name).and_then(Json::items).map(|items| items.iter().filter_map(Json::text).collect::<Vec<_>>());
+    let (title, button, folder, name) = (word("title"), word("button"), word("folder"), word("name"));
+    let (extensions, types) = (words("extensions"), words("types").unwrap_or_default());
     let input = DialogInput {
-        save,
-        options,
-        title: title.to_str(),
-        button: button.to_str(),
-        folder: folder.to_str(),
-        name: name.to_str(),
-        extensions: extensions.map(list),
-        types: list(types),
+        save: is("save"),
+        options: (if !is("files") && is("folders") { co::FOS::PICKFOLDERS.raw() } else { 0 }) | (if is("multiple") { co::FOS::ALLOWMULTISELECT.raw() } else { 0 }),
+        title: &title,
+        button: &button,
+        folder: &folder,
+        name: &name,
+        extensions: extensions.as_ref().map(|words| words.iter().map(String::as_str).collect()),
+        types: types.iter().map(String::as_str).collect(),
     };
-    let fields = input.fields();
+    Some((input.save, input.fields()))
+}
+
+#[ffi_export]
+pub fn loom_dialog_show(id: u32, owner: u64, request: char_p::Ref<'_>, event: Event) -> bool {
+    let Some((save, fields)) = read(request.to_str()) else { return false };
     let request = Request { save, owner, fields };
     lock().get_or_insert_default().insert(id, false);
     let started = thread::Builder::new().name("loom-dialog".into()).spawn(move || {
@@ -189,11 +183,6 @@ pub fn loom_dialog_show(
         lock().as_mut().map(|dialogs| dialogs.remove(&id));
     }
     started.is_ok()
-}
-
-fn list(value: char_p::Ref<'_>) -> Vec<&str> {
-    let value = value.to_str();
-    if value.is_empty() { Vec::new() } else { value.split('\n').collect() }
 }
 
 #[ffi_export]
@@ -246,6 +235,20 @@ mod tests {
             let item = SHCreateItemFromParsingName::<IShellItem>(expected, None::<&IBindCtx>).unwrap();
             assert_eq!(path(item).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn a_request_is_read_as_the_app_wrote_it() {
+        let known = |text: &str| read(text).map(|(save, fields)| (save, fields.options, fields.title, fields.button, fields.name, fields.extension, fields.filters));
+        let open = known(r#"{"files":true,"folders":true,"multiple":true,"title":"Choose","button":"A & B","name":"no","extensions":["txt","a\u0000b","a\nb"]}"#);
+        let filters = vec![("*.txt".to_owned(), "*.txt".to_owned())];
+        assert_eq!(open, Some((false, 0x1a48, "Choose".into(), "A && B".into(), "".into(), "".into(), filters.clone())));
+        let save = known(r#"{"save":true,"title":"a\u0000b","name":"a\u0000b","extensions":["txt"],"folder":null}"#);
+        assert_eq!(save, Some((true, 0x84e, "".into(), "".into(), "a_b.txt".into(), "txt".into(), filters)));
+        assert_eq!(known(r#"{"folders":true}"#).map(|fields| fields.1), Some(0x1868));
+        assert_eq!(known(r#"{"files":true,"types":["public.movie"]}"#).map(|fields| fields.6.len()), Some(1));
+        assert_eq!([r#"{"files":true}"#, r#"{"save":true}"#].map(|text| known(text).map(|fields| fields.6.len())), [Some(0); 2]);
+        assert!(["", "[]", "{"].into_iter().all(|text| known(text).is_none()));
     }
 
     #[test]

@@ -3128,6 +3128,8 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(
         #[cfg(target_os = "windows")]
         super::notify_icon::watch(cx);
         #[cfg(target_os = "windows")]
+        super::toasts::watch(cx);
+        #[cfg(target_os = "windows")]
         super::taskbar::watch(cx);
         #[cfg(target_os = "windows")]
         super::window_handle::watch(cx);

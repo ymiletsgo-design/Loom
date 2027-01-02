@@ -15,8 +15,8 @@ use windows::{
             Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, GetFocus, IsWindowEnabled, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GW_HWNDPREV, GetParent, GetWindow, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer, MoveWindow, SW_HIDE, SW_SHOWNA,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent, SetTimer, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY,
+                CreateWindowExW, DestroyWindow, GW_HWNDPREV, GetParent, GetWindow, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, KillTimer, MoveWindow, PostMessageW, SW_HIDE, SW_SHOWNA,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetParent, SetTimer, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_APP, WM_LBUTTONDOWN, WM_PARENTNOTIFY,
                 WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
@@ -26,6 +26,8 @@ use windows::{
 
 const TITLE_LIMIT: usize = 4096;
 const SPARE: usize = 1;
+const SETTLE: u32 = WM_APP;
+const REFOCUS: u32 = WM_APP + 1;
 
 thread_local! {
     static APARTMENT: HRESULT = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
@@ -68,6 +70,13 @@ impl Area {
     }
 }
 
+impl Place {
+    fn find(&self, x: i32, y: i32) -> (f32, f32) {
+        let side = |side: i32| (f64::from(side) / self.scale) as f32;
+        (side(self.clip.x - self.area.x + x), side(self.clip.y - self.area.y + y))
+    }
+}
+
 pub struct Response {
     pub status: i32,
     pub headers: Vec<(String, String)>,
@@ -92,7 +101,18 @@ pub enum Event {
     Crashed,
     Focused(bool),
     Left { back: bool },
-    Pressed { button: i32, x: i32, y: i32 },
+    Pressed { button: i32, x: f32, y: f32 },
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Place {
+    pub window: u64,
+    pub area: Area,
+    pub clip: Area,
+    pub scale: f64,
+    pub covers: Vec<Area>,
+    pub is_reachable: bool,
+    pub is_dark: bool,
 }
 
 pub trait Client {
@@ -118,6 +138,9 @@ pub struct Page {
     wanted: Cell<Option<i32>>,
     shown: Cell<bool>,
     placed: RefCell<(Area, Vec<RECT>)>,
+    asked: RefCell<Option<Place>>,
+    settled: RefCell<Option<Place>>,
+    step: Cell<Option<Option<i32>>>,
     unseen: Cell<Option<HWND>>,
     is_dark: Cell<Option<bool>>,
     opened: Cell<bool>,
@@ -189,6 +212,9 @@ impl Page {
                 wanted: Cell::default(),
                 shown: Cell::default(),
                 placed: RefCell::default(),
+                asked: RefCell::default(),
+                settled: RefCell::default(),
+                step: Cell::default(),
                 unseen: Cell::default(),
                 is_dark: Cell::default(),
                 opened: Cell::default(),
@@ -707,7 +733,47 @@ impl Page {
         }
     }
 
-    pub fn dress(&self, is_dark: bool) {
+    pub fn ask_for_place(&self, place: Option<Place>) {
+        if *self.asked.borrow() != place || !is_window(self.pane) {
+            self.asked.replace(place);
+            self.soon(SETTLE, Self::settle_in_place);
+        }
+    }
+
+    pub fn ask_for_focus(&self, step: Option<i32>) {
+        if self.step.replace(Some(step)).is_none() {
+            self.soon(REFOCUS, Self::settle_focus);
+        }
+    }
+
+    fn soon(&self, message: u32, now: fn(&Self)) {
+        if unsafe { PostMessageW(Some(self.pane), message, WPARAM(0), LPARAM(0)) }.is_err() {
+            now(self);
+        }
+    }
+
+    fn settle_in_place(&self) {
+        let place = self.asked.borrow().clone();
+        if self.settled.replace(place.clone()) == place {
+            return;
+        }
+        match place {
+            Some(Place { window, area, clip, scale, covers, is_reachable, is_dark }) if is_window(HWND(window as _)) => {
+                self.dress(is_dark);
+                self.place(window, area, clip, scale, &covers, is_reachable);
+            }
+            _ => self.hide(),
+        }
+    }
+
+    fn settle_focus(&self) {
+        match self.step.take().flatten() {
+            Some(step) => self.focus(step),
+            None => self.unfocus(),
+        }
+    }
+
+    fn dress(&self, is_dark: bool) {
         if self.is_dark.replace(Some(is_dark)) == Some(is_dark) {
             return;
         }
@@ -720,11 +786,11 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
+    fn place(&self, window: u64, area: Area, clip: Area, scale: f64, covers: &[Area], reachable: bool) {
         if self.closed.get() {
             return;
         }
-        if !unsafe { IsWindow(Some(self.pane)) }.as_bool() {
+        if !is_window(self.pane) {
             return self.fail();
         }
         let window = HWND(window as _);
@@ -797,7 +863,7 @@ impl Page {
         unsafe { IsChild(self.pane, GetFocus()).as_bool() }
     }
 
-    pub fn focus(&self, step: i32) {
+    fn focus(&self, step: i32) {
         self.wanted.set(Some(step));
         self.ask_for_keys();
     }
@@ -819,14 +885,14 @@ impl Page {
         });
     }
 
-    pub fn unfocus(&self) {
+    fn unfocus(&self) {
         self.wanted.set(None);
         if self.has_keys() {
             let _ = unsafe { SetFocus(Some(self.window())) };
         }
     }
 
-    pub fn hide(&self) {
+    fn hide(&self) {
         if !self.closed.get() {
             self.shown.set(false);
             self.unfocus();
@@ -912,6 +978,12 @@ unsafe extern "system" fn expire(pane: HWND, _: u32, _: usize, _: u32) {
 }
 
 unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second: LPARAM, _: usize, _: usize) -> LRESULT {
+    if let SETTLE | REFOCUS = message
+        && let Some(page) = page_in(pane).and_then(|page| live(&page))
+    {
+        if message == SETTLE { page.settle_in_place() } else { page.settle_focus() }
+        return LRESULT(0);
+    }
     if message == WM_PARENTNOTIFY {
         let button = match first.0 as u32 & 0xffff {
             WM_LBUTTONDOWN => Some(0),
@@ -920,10 +992,16 @@ unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second
         };
         if let (Some(button), Some(page)) = (button, page_in(pane)) {
             let [x, y] = [second.0, second.0 >> 16].map(|side| i32::from(side as i16));
-            tell(&page, Event::Pressed { button, x, y });
+            if let Some((x, y)) = live(&page).and_then(|page| page.settled.borrow().as_ref().map(|place| place.find(x, y))) {
+                tell(&page, Event::Pressed { button, x, y });
+            }
         }
     }
     unsafe { DefSubclassProc(pane, message, first, second) }
+}
+
+fn is_window(window: HWND) -> bool {
+    unsafe { IsWindow(Some(window)) }.as_bool()
 }
 
 fn zoom(scale: f64, dpi: u32) -> f64 {
@@ -1051,6 +1129,62 @@ mod tests {
             assert_eq!(place(&page, 10, 140, &cover), (3, cut, true));
             let _ = DestroyWindow(window);
         }
+    }
+
+    #[test]
+    fn a_page_takes_the_last_place_and_focus_of_a_frame_after_it() {
+        unsafe {
+            let window = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), PCWSTR::null(), WS_POPUP, 0, 0, 400, 300, None, None, None, None).unwrap();
+            let page = Page::new(Options::default(), Box::new(Quiet)).unwrap();
+            let place = |y| {
+                let area = Area { x: 0, y, width: 200, height: 100 };
+                Some(Place { window: window.0 as u64, area, clip: area, scale: 1., covers: Vec::new(), is_reachable: true, is_dark: false })
+            };
+            let pump = || {
+                let mut message = MSG::default();
+                while PeekMessageW(&mut message, Some(page.pane), WM_APP, WM_APP + 1, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&message);
+                }
+            };
+            let know = || (page.shown.get(), page.placed.borrow().0.y, page.wanted.get());
+            [place(5), None, place(10)].map(|place| page.ask_for_place(place));
+            [Some(1), None, Some(-1)].map(|step| page.ask_for_focus(step));
+            assert_eq!(know(), (false, 0, None));
+            pump();
+            assert_eq!(know(), (true, 10, Some(-1)));
+            let _ = SetWindowSubclass(page.pane, Some(count), 2, 0);
+            CHANGES.set(0);
+            [None, place(10)].map(|place| page.ask_for_place(place));
+            pump();
+            assert_eq!((CHANGES.get(), know()), (0, (true, 10, Some(-1))));
+            page.ask_for_place(None);
+            pump();
+            assert_eq!(know(), (false, 10, None));
+            page.ask_for_focus(Some(1));
+            pump();
+            assert_eq!(know(), (false, 10, Some(1)));
+            page.ask_for_place(place(20));
+            pump();
+            assert_eq!(know(), (true, 20, Some(1)));
+            page.ask_for_place(Some(Place { window: 1, ..place(30).unwrap() }));
+            pump();
+            assert_eq!(know(), (false, 20, None));
+            page.ask_for_focus(Some(0));
+            page.ask_for_place(place(10));
+            page.ask_for_place(None);
+            page.close();
+            pump();
+            assert_eq!(know(), (false, 20, None));
+            let _ = DestroyWindow(window);
+        }
+    }
+
+    #[test]
+    fn a_press_is_found_in_a_page_that_is_scaled_and_cut() {
+        let area = Area { x: 10, y: -20, width: 200, height: 100 };
+        let clip = Area { x: 10, y: 0, width: 200, height: 80 };
+        let place = Place { window: 1, area, clip, scale: 2., covers: Vec::new(), is_reachable: true, is_dark: false };
+        assert_eq!([(30, 20), (2, 0), (-1, 1)].map(|(x, y)| place.find(x, y)), [(15., 20.), (1., 10.), (-0.5, 10.5)]);
     }
 
     #[test]

@@ -244,8 +244,8 @@ final class WebViewTests: XCTestCase {
         let window: HWND
 
         func settle(_ area: CGRect = CGRect(x: 0, y: 0, width: 400, height: 300), clip: CGRect? = nil) {
-            page.show(in: 0, area: area, clip: clip ?? area)
-            page.settle(in: UInt64(UInt(bitPattern: window)))
+            page.place(in: UInt64(UInt(bitPattern: window)), area: area, clip: clip ?? area)
+            WebViewTests.wait { GetWindow(window, UINT(GW_CHILD)) != nil }
         }
 
         func heard() -> String { browser.ask("return keys.splice(0).join(' ')") as? String ?? "" }

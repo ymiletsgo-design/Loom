@@ -515,10 +515,7 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 }
 double loom_idle_time(void);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
-bool loom_dialog_show(uint32_t id, bool save, uint64_t owner, bool files, bool folders, bool multiple,
-                      const char *_Nonnull title, const char *_Nonnull button, const char *_Nonnull folder, const char *_Nonnull name,
-                      const char *_Nullable extensions, const char *_Nonnull types,
-                      void (*_Nonnull event)(uint32_t id, uint32_t kind, const char *_Nonnull text));
+bool loom_dialog_show(uint32_t id, uint64_t owner, const char *_Nonnull request, void (*_Nonnull event)(uint32_t id, uint32_t kind, const char *_Nonnull text));
 void loom_dialog_cancel(uint32_t id);
 char *_Nullable loom_file_association(const char *_Nonnull value, bool extension, char *_Nullable (*_Nonnull reply)(const char *_Nonnull text));
 bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull text, const char *_Nonnull link, const char *_Nonnull files,
@@ -573,9 +570,7 @@ void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea 
 static inline void loom_web_place_under(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, const LoomWebArea *_Nonnull covers, size_t count, bool reachable, bool is_dark) {
     loom_web_place(id, window, area, clip, scale, (LoomWebAreas){covers, count}, reachable, is_dark);
 }
-void loom_web_hide(uint32_t id);
-void loom_web_focus(uint32_t id, int32_t step);
-void loom_web_unfocus(uint32_t id);
+void loom_web_focus(uint32_t id, bool takes, int32_t step);
 void loom_web_answer(uint32_t id, uint64_t ticket, int32_t answer);
 void loom_web_respond(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, LoomClipboardBytes body);
 static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, const uint8_t *_Nonnull data, size_t length) {
@@ -646,7 +641,9 @@ static inline bool loom_take_protected(uint8_t *_Nonnull data, size_t length) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomNotificationBytes;
 void loom_notifications_remove_delivered(uint32_t connection, LoomNotificationBytes identifiers);
+#if defined(__linux__)
 void loom_notifications_remove_shown(uint32_t connection);
+#endif
 static inline void loom_notifications_remove(void (*_Nonnull remove)(uint32_t, LoomNotificationBytes), uint32_t connection, const uint8_t *_Nonnull data, size_t length) {
     static const uint8_t empty = 0;
     remove(connection, (LoomNotificationBytes){data && length ? data : &empty, data ? length : 0});

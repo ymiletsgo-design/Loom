@@ -3,6 +3,7 @@ use super::{
     sounds::play_once,
     toast_rules::{Answer, Center, Host, INPUT, Image, Reply, Request},
 };
+use gpui::App;
 use safer_ffi::prelude::*;
 use std::{
     collections::HashSet,
@@ -348,11 +349,14 @@ pub fn loom_notifications_remove_delivered(connection: u32, identifiers: c_slice
     }
 }
 
-#[ffi_export]
-pub fn loom_notifications_remove_shown(connection: u32) {
-    if let Some(connected) = connected().filter(|_| connection == CONNECTION) {
-        within(QUIT_PATIENCE, move || lock(&connected.center).quit());
-    }
+pub fn watch(cx: &mut App) {
+    cx.on_app_quit(|_| {
+        if let Some(connected) = connected() {
+            within(QUIT_PATIENCE, move || lock(&connected.center).quit());
+        }
+        async {}
+    })
+    .detach();
 }
 
 #[cfg(test)]

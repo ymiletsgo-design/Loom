@@ -5,7 +5,7 @@ use super::{
     window::mask,
 };
 use gpui::Modifiers;
-use loom_win32_shell::web::{Area, Client, Event, Navigation, Options, Page, Reply, Response, available};
+use loom_win32_shell::web::{Area, Client, Event, Navigation, Options, Page, Place, Reply, Response, available};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -153,7 +153,7 @@ impl Client for Bridge {
             Event::Focused(focused) => self.send(Kind::Focused, focused.into()),
             Event::Left { back } => self.send(Kind::Left, back.into()),
             Event::Pressed { button, x, y } => {
-                let number = u64::from(x as u32) << 32 | u64::from(y as u32);
+                let number = u64::from(x.to_bits()) << 32 | u64::from(y.to_bits());
                 tell(id, web_visits::Event { number, value: button, ..web_visits::Event::new(Kind::Pressed) });
             }
         }
@@ -280,30 +280,15 @@ pub fn loom_web_set_background(id: u32, red: u8, green: u8, blue: u8) {
 #[ffi_export]
 pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea, scale: f64, covers: c_slice::Ref<'_, WebArea>, reachable: bool, is_dark: bool) {
     if let Some(page) = page(id) {
-        let covers: Vec<Area> = covers.iter().map(|&cover| cover.into()).collect();
-        page.dress(is_dark);
-        page.place(window, area.into(), clip.into(), scale, &covers, reachable);
+        let covers = covers.iter().map(|&cover| cover.into()).collect();
+        page.ask_for_place((window != 0).then(|| Place { window, area: area.into(), clip: clip.into(), scale, covers, is_reachable: reachable, is_dark }));
     }
 }
 
 #[ffi_export]
-pub fn loom_web_focus(id: u32, step: i32) {
+pub fn loom_web_focus(id: u32, takes: bool, step: i32) {
     if let Some(page) = page(id) {
-        page.focus(step);
-    }
-}
-
-#[ffi_export]
-pub fn loom_web_unfocus(id: u32) {
-    if let Some(page) = page(id) {
-        page.unfocus();
-    }
-}
-
-#[ffi_export]
-pub fn loom_web_hide(id: u32) {
-    if let Some(page) = page(id) {
-        page.hide();
+        page.ask_for_focus(takes.then_some(step));
     }
 }
 

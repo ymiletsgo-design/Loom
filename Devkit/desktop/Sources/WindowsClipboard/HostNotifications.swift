@@ -14,7 +14,6 @@ final class HostNotifications: PlatformNotifications {
     private let queue = DispatchQueue(label: "org.telegram.loom.notifications")
     private var replies: [String: PlatformNotificationReplyAction] = [:]
     private var notifications: [UInt64: PlatformDeliveredNotification] = [:]
-    private var quitting: PlatformObservation?
 
     static func connect(app: String, name: String, icon: String? = nil) -> HostNotifications? {
         loom_toasts_connect(app, name, icon ?? "") { ticket, answer, text in
@@ -26,7 +25,7 @@ final class HostNotifications: PlatformNotifications {
 
     func setCategories(_ categories: [PlatformNotificationCategory]) {
         queue.async { [self] in
-            limitToThisRun()
+            loom_toasts_clear()
             replies = Dictionary(categories.compactMap { category in category.reply.map { (category.identifier, $0) } }, uniquingKeysWith: { $1 })
         }
     }
@@ -42,7 +41,6 @@ final class HostNotifications: PlatformNotifications {
 
     func post(_ request: PlatformNotificationRequest, completion: ((Error?) -> Void)?) {
         queue.async { [self] in
-            limitToThisRun()
             let ticket = show(request)
             let notification = PlatformDeliveredNotification(identifier: request.identifier, userInfo: request.userInfo)
             if ticket != 0 { notifications[ticket] = notification }
@@ -68,14 +66,6 @@ final class HostNotifications: PlatformNotifications {
         queue.async {
             let bytes: [UInt8] = identifiers.flatMap { $0.utf8 + [0xFF] }
             loom_notifications_remove(loom_notifications_remove_delivered, Self.connection, bytes, bytes.count)
-        }
-    }
-
-    private func limitToThisRun() {
-        guard quitting == nil else { return }
-        loom_toasts_clear()
-        quitting = NotificationCenter.default.observe([Platform.current.application.notification(.willTerminate)]) {
-            loom_notifications_remove_shown(Self.connection)
         }
     }
 
