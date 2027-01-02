@@ -700,47 +700,212 @@ struct Packets {
     preroll: Vec<Range<i64>>,
 }
 
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+#[derive(Clone, Copy)]
+enum Scaler {
+    ZeroTicks,
+    Direct(i64),
+    Rational { scale: u64, ticks: u64, half: u64 },
+}
+
+impl Scaler {
+    fn new(seconds: u32, ticks: u32) -> Self {
+        if ticks == 0 {
+            return Self::ZeroTicks;
+        }
+        let scale = u64::from(seconds) * (SECOND as u64);
+        let ticks = u64::from(ticks);
+        if scale.is_multiple_of(ticks) {
+            return Self::Direct((scale / ticks) as i64);
+        }
+        let g = if ticks.is_multiple_of(2) {
+            gcd_u64(scale, ticks / 2)
+        } else {
+            1
+        };
+        Self::Rational {
+            scale: scale / g,
+            ticks: ticks / g,
+            half: (ticks / 2) / g,
+        }
+    }
+
+    #[inline]
+    fn micros(self, time: i64) -> Option<i64> {
+        match self {
+            Self::ZeroTicks => None,
+            Self::Direct(factor) => time.checked_mul(factor),
+            Self::Rational { scale, ticks, half } => {
+                if time == 0 {
+                    return Some(0);
+                }
+                let neg = time < 0;
+                let mag = time.unsigned_abs();
+                let num = match mag.checked_mul(scale).and_then(|s| s.checked_add(half)) {
+                    Some(n) => u128::from(n / ticks),
+                    None => {
+                        (u128::from(mag) * u128::from(scale) + u128::from(half))
+                            / u128::from(ticks)
+                    }
+                };
+                if neg {
+                    if num == (i64::MAX as u128) + 1 {
+                        Some(i64::MIN)
+                    } else {
+                        i64::try_from(num).ok().map(|v| -v)
+                    }
+                } else {
+                    i64::try_from(num).ok()
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn trim_space(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&b) = bytes.first() {
+        if b != b' ' {
+            break;
+        }
+        bytes = &bytes[1..];
+    }
+    while let Some(&b) = bytes.last() {
+        if b != b' ' {
+            break;
+        }
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    bytes
+}
+
+#[inline]
+fn next_field<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    if rest.is_empty() {
+        return None;
+    }
+    match rest.iter().position(|&b| b == b',') {
+        Some(pos) => {
+            let field = &rest[..pos];
+            *rest = &rest[pos + 1..];
+            Some(field)
+        }
+        None => {
+            let field = *rest;
+            *rest = &[];
+            Some(field)
+        }
+    }
+}
+
+#[inline]
+fn parse_i64_fast(field: &[u8]) -> Option<i64> {
+    let bytes = trim_space(field);
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = match bytes[0] {
+        b'-' => (true, &bytes[1..]),
+        b'+' => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return std::str::from_utf8(field).ok()?.trim().parse().ok();
+    }
+    let mut val = 0i64;
+    for &b in digits {
+        let d = b.wrapping_sub(b'0');
+        if d > 9 {
+            return std::str::from_utf8(field).ok()?.trim().parse().ok();
+        }
+        val = val * 10 + i64::from(d);
+    }
+    Some(if neg { -val } else { val })
+}
+
+#[inline]
+fn parse_flags_fast(mut rest: &[u8]) -> Option<u32> {
+    while let Some(field) = next_field(&mut rest) {
+        let field = trim_space(field);
+        if let Some(hex) = field.strip_prefix(b"F=0x") {
+            if hex.is_empty() || hex.len() > 8 {
+                return u32::from_str_radix(std::str::from_utf8(hex).ok()?.trim(), 16).ok();
+            }
+            let mut val = 0u32;
+            for &b in hex {
+                let digit = match b {
+                    b'0'..=b'9' => b - b'0',
+                    b'a'..=b'f' => b - b'a' + 10,
+                    b'A'..=b'F' => b - b'A' + 10,
+                    _ => {
+                        return u32::from_str_radix(std::str::from_utf8(hex).ok()?.trim(), 16).ok();
+                    }
+                };
+                val = val << 4 | u32::from(digit);
+            }
+            return Some(val);
+        }
+        if field.first().is_some_and(|&b| b < b' ' || b > b'~')
+            && let Some(hex) = std::str::from_utf8(field)
+                .ok()?
+                .trim()
+                .strip_prefix("F=0x")
+        {
+            return u32::from_str_radix(hex, 16).ok();
+        }
+    }
+    Some(KEY_FRAME)
+}
+
 fn packet_times(info: &str) -> Option<Packets> {
     let (seconds, ticks) = info
         .lines()
         .find_map(|line| line.strip_prefix("#tb 0: "))?
         .split_once('/')?;
     let (seconds, ticks): (u32, u32) = (seconds.parse().ok()?, ticks.parse().ok()?);
-    let scale = i128::from(seconds) * i128::from(SECOND);
-    let ticks = i128::from(ticks);
-    let micros = |time: i64| {
-        let scaled = i128::from(time) * scale;
-        let half = ticks / 2 * scaled.signum();
-        i64::try_from((scaled + half).checked_div(ticks)?).ok()
-    };
-    let mut times = Vec::new();
+    let scaler = Scaler::new(seconds, ticks);
+    let capacity = (info.len() / 40).min(MAX_CLIP_FRAMES);
+    let mut times = Vec::with_capacity(capacity);
     let mut preroll = Vec::new();
     let mut has_leading_pictures = false;
-    for line in info.lines().filter(|s| !s.starts_with('#')) {
-        let mut fields = line.split(',').map(str::trim);
-        if fields.next()? != "0" || times.len() >= MAX_CLIP_FRAMES {
+    for line in info.lines() {
+        let bytes = line.as_bytes();
+        if bytes.first() == Some(&b'#') {
+            continue;
+        }
+        let mut rest = bytes;
+        let stream = trim_space(next_field(&mut rest)?);
+        if stream != b"0" && std::str::from_utf8(stream).ok()?.trim() != "0" {
             return None;
         }
-        let decode = fields.next()?;
-        let start = fields.next()?;
-        let delay = fields.next()?;
-        let flags = match fields.find_map(|field| field.strip_prefix("F=0x")) {
-            Some(flags) => u32::from_str_radix(flags, 16).ok()?,
-            None => KEY_FRAME,
-        };
+        if times.len() >= MAX_CLIP_FRAMES {
+            return None;
+        }
+        let decode = next_field(&mut rest)?;
+        let start = next_field(&mut rest)?;
+        let delay = next_field(&mut rest)?;
+        let flags = parse_flags_fast(rest)?;
         if flags & DISCARDED != 0 {
             continue;
         }
-        let start = micros(start.parse().ok()?)?;
+        let start = scaler.micros(parse_i64_fast(start)?)?;
         if flags & KEY_FRAME != 0
-            && let Some(decode) = decode.parse().ok().and_then(micros)
+            && let Some(decode) = parse_i64_fast(decode).and_then(|d| scaler.micros(d))
             && decode < start
         {
             preroll.push(decode..start);
         } else if preroll.last().is_some_and(|key| start < key.end) {
             has_leading_pictures = true;
         }
-        let delay = u64::try_from(micros(delay.parse().ok()?)?).ok()?;
+        let delay = u64::try_from(scaler.micros(parse_i64_fast(delay)?)?).ok()?;
         times.push((start, delay));
     }
     times.sort_unstable();
@@ -1493,5 +1658,67 @@ mod tests {
         assert!(!playing(&first) && playing(&second) && playing(&third));
         first.render(9., &mut after).unwrap();
         assert!(before == after);
+    }
+
+    #[test]
+    fn packet_times_fast_scaler_and_edge_fields_match_reference() {
+        let timebases = [
+            (0u32, 0u32),
+            (1, 0),
+            (0, 7),
+            (1, 1000),
+            (1, 15360),
+            (1001, 30000),
+            (1, 29997),
+            (1, 90000),
+            (1, 1_000_000),
+            (7, 3),
+            (u32::MAX, 2),
+            (u32::MAX, u32::MAX),
+        ];
+        let values = [
+            i64::MIN,
+            i64::MIN + 1,
+            -999_999,
+            -3,
+            -1,
+            0,
+            1,
+            3,
+            999_999,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for (seconds, ticks) in timebases {
+            let scaler = Scaler::new(seconds, ticks);
+            let scale = i128::from(seconds) * i128::from(SECOND);
+            let denom = i128::from(ticks);
+            for time in values {
+                let expected = (|| {
+                    let scaled = i128::from(time) * scale;
+                    let half = denom / 2 * scaled.signum();
+                    i64::try_from((scaled + half).checked_div(denom)?).ok()
+                })();
+                assert_eq!(scaler.micros(time), expected, "{seconds}/{ticks} at {time}");
+            }
+        }
+        assert_eq!(packet_times("#tb 0: 1/0\n").unwrap().times.len(), 0);
+        assert_eq!(
+            packet_times("#tb 0: 1/0\n0, 0, 0, 1, 4, 0, F=0x0004\n")
+                .unwrap()
+                .times
+                .len(),
+            0
+        );
+        assert!(packet_times("#tb 0: 1/0\n0, 0, 0, 1, 4, 0\n").is_none());
+        let parsed =
+            packet_times("#tb 0: 1/1000\n\t0, \t-5, +10, 20, 4, 0, \tF=0x0001\t\n").unwrap();
+        assert_eq!(parsed.times, [(10_000, 20_000)]);
+        assert_eq!(parsed.preroll, [-5_000..10_000]);
+        let plus_flag = packet_times("#tb 0: 1/1000\n0, 0, 1, 2, 4, 0, F=0x+1\n").unwrap();
+        assert_eq!(plus_flag.times, [(1_000, 2_000)]);
+        let nbsp = packet_times("#tb 0: 1/1000\n0, \u{00a0}5, 10, 20, 4, 0\n").unwrap();
+        assert_eq!(nbsp.times, [(10_000, 20_000)]);
+        assert_eq!(nbsp.preroll, [5_000..10_000]);
     }
 }
