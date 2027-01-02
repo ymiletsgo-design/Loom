@@ -33,7 +33,7 @@ fn a_new_screen_is_written_once() {
         );
     } else {
         assert_eq!(usage.code, Some(2));
-        assert!(usage.stderr.contains("Usage:"), "{}", usage.stderr);
+        assert!(usage.stderr.contains("new <screen|component>"), "{}", usage.stderr);
     }
     let screen = ["new", "screen", "screens/demo.card"];
     let created = loomc(&folder, &screen);
@@ -119,4 +119,28 @@ fn new_files_are_told_in_json() {
         );
     }
     assert_eq!(names(&folder).len(), 6);
+}
+
+#[test]
+fn the_retired_plugin_scaffold_writes_nothing() {
+    let folder = Folder::new();
+    let message = "choose screen or component";
+    let failed = loomc(&folder, &["new", "plugin", "nested/card"]);
+    assert_eq!(failed.code, Some(1), "{}", failed.stdout);
+    assert!(failed.stdout.is_empty());
+    assert!(failed.stderr.contains(message), "{}", failed.stderr);
+    assert!(names(&folder).is_empty());
+
+    let failed = loomc(&folder, &["new", "plugin", "nested/card", "--json"]);
+    assert_eq!(
+        (failed.code, &*failed.stderr),
+        (Some(1), ""),
+        "{}",
+        failed.stdout
+    );
+    let failed = json::parse(&failed.stdout).unwrap();
+    assert_eq!(keys(&failed), ["error", "ok"]);
+    assert_eq!(failed.field("ok"), &Value::Bool(false));
+    assert!(failed.string("error").unwrap().contains(message));
+    assert!(names(&folder).is_empty());
 }
