@@ -33,7 +33,6 @@ final class RustHostedPicksTests: XCTestCase {
         prepareDesktopText()
         keepGlass()
         (GlassSetting.requested, GlassSetting.supported) = (.gpui, { true })
-        GlassClock.override = { [unowned self] in time }
         hold(LoomTabGroup.now, { [unowned self] in time }) { LoomTabGroup.now = $0 }
         hold(LoomTabGroup.eventTime, { [unowned self] in time }) { LoomTabGroup.eventTime = $0 }
         hold(LoomTabGroup.reduceMotion, { false }) { LoomTabGroup.reduceMotion = $0 }

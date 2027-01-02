@@ -586,11 +586,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return reply.items(minimum: 32) { $0.rect() } ?? []
     }
 
-    func scrollsTitles(_ e: Element) -> Bool {
-        guard let path = path(e) else { return false }
-        return observe([.string("scrollsTitles"), .list(path)])?.firstFlag == true
-    }
-
     func secretText(_ name: String) -> String? {
         var reply = observe([.string("secretField"), .string(name)])
         return reply?.text()

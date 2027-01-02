@@ -43,9 +43,7 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
             let before = screen.segmentFrames(of: tabs), bounds = tabs.layerFrame
             XCTAssertEqual(before.count, 3)
             XCTAssertLessThan(before.map(\.width).reduce(0, +), tabs.frame.width)
-            XCTAssertTrue(screen.scrollsTitles(tabs))
             let point = screen.layer(tabs).apply(CGPoint(x: rtl ? 14 : bounds.width - 14, y: bounds.height / 2))
-            XCTAssertTrue(screen.strip(at: point) === tabs)
             screen.hostedPointer([[.int(3), .double(point.x), .double(point.y), .double(rtl ? 1000 : -1000), .double(0), .int(0), .int(0), .bool(false), .int(0), .bool(false)]], at: point, modifiers: 0)
             draw(screen, at: 1.1)
             XCTAssertNotEqual(screen.segmentFrames(of: tabs), before)
@@ -77,7 +75,6 @@ final class RustHostedControlFramesTests: DesktopStageTextTestCase {
         let first = try XCTUnwrap(frames.first), last = try XCTUnwrap(frames.last)
         XCTAssertEqual(first.height, 28)
         XCTAssertEqual(last.minX - first.maxX, 5)
-        XCTAssertFalse(screen.scrollsTitles(tabs))
         let gap = CGPoint(x: first.maxX + 2, y: first.midY)
         XCTAssertEqual(screen.opensMenu(at: screen.layer(tabs).apply(gap)), true)
         XCTAssertEqual(menus, ["-1"])

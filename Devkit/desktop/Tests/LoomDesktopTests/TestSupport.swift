@@ -558,8 +558,8 @@ extension XCTestCase {
     }
 
     func keepGlass() {
-        let glass = (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override)
-        addTeardownBlock { (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency, GlassClock.override) = glass }
+        let glass = (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency)
+        addTeardownBlock { (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = glass }
     }
 
     func temporaryFile(_ name: String) -> URL {

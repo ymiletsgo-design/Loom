@@ -24,7 +24,6 @@ final class SegmentsTests: ScreenTestCase {
         XCTAssertEqual(screen.segmentFrames(of: segments).first?.minX, 3)
         _ = try pictureData(screen, steps: [.swipe(280, 50, 0), .wait(5)])
         XCTAssertEqual(screen.runtime.value(of: "page"), .int(1))
-        XCTAssertTrue(screen.scrollsTitles(segments))
         let rest = screen.segmentFrames(of: segments)
         XCTAssertEqual(rest.first?.minX, 3)
         _ = try pictureData(screen, steps: [.scroll(280, 50, -20, 0)])

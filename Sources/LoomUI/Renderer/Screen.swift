@@ -713,7 +713,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, visible: Area, rootScreen: Screen, number: UInt64) {
         beginFrame(size, scale: scale, time: time, rootScreen: rootScreen, number: number)
         defer { drawing = false }
-        if parent == nil { GlassClock.frame(time) }
         painter.reducesMotion = reducesMotion
         guard drawRustPage(size, scale: scale, time: time, canvas: canvas) else { return }
         finishRustPage(at: time)
@@ -1085,10 +1084,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func closeSwipe() -> Bool {
         if painter.swipes.tracks { dropRustSwipe() }
         return painter.swipes.close()
-    }
-
-    public func strip(at p: CGPoint) -> Element? {
-        hit(p) { $0.kind == .hscroll && !$0.isPager && $0.contentSize.width > $0.frame.width + 1 || scrollsTitles($0) }?.element
     }
 
     private var restsUnderPointer: Bool {

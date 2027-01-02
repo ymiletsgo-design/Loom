@@ -50,7 +50,6 @@ final class TabLensTests: XCTestCase {
     override func setUpWithError() throws {
         prepareDesktopText()
         keepGlass()
-        GlassClock.override = nil
         hold(TabGroup.lensEnabled, { true }) { TabGroup.lensEnabled = $0 }
         (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
     }
@@ -58,7 +57,6 @@ final class TabLensTests: XCTestCase {
     private func group(_ selected: Int, reorder: Bool = false, hidden: Bool = false) -> Value { .record(["selected": .int(selected), "reorder": .bool(reorder), "hidden": .bool(hidden)]) }
 
     private func open(_ source: String = bar, _ state: Value? = nil, rightToLeft: Bool = false) throws -> Screen {
-        GlassClock.override = { [unowned self] in time }
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state.map { ["group": $0] } ?? [:], rightToLeft: rightToLeft)
         screen.clock.uptime = { 0 }
         screen.frame(size, scale: 2, time: time)
