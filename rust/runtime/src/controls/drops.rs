@@ -256,7 +256,7 @@ pub fn scrollable_ancestor(
         else {
             break;
         };
-        if target.scroll.is_some_and(|scroll| scroll.furthest > 0.0) {
+        if !target.scroll_policy.pager && target.scroll.is_some_and(|scroll| scroll.furthest > 0.0) {
             return Some(target.identity);
         }
         next = node.parent.filter(|&parent| parent < index);

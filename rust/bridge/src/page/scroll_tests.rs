@@ -2836,3 +2836,42 @@ fn focus_reveal_leaves_a_pager_on_its_page() {
     view.send(&[Touch::Focus(Some(left)), Touch::RevealFocus]);
     assert_eq!(view.offset("pager").x, 0.);
 }
+
+#[test]
+fn drop_autoscroll_skips_a_pager_and_scrolls_an_outer_scroll_view() {
+    use loom_runtime::controls::drops::DropContents;
+    let contents = DropContents::new(vec!["/a".into()], false, None, String::new());
+    let mut standalone = Pointer::sized(r#"
+        state p = 0
+        Pager(selection: $p) {
+            Rect().fillWidth().fillHeight().onDrop { }
+            Rect().fillWidth().fillHeight()
+        }.frame(width: 200, height: 200).id("pager")
+    "#, 200., 200.);
+    standalone.surface.now = 1.0;
+    assert!(standalone.page.drag_over(at(190., 100.), &contents, standalone.surface, &mut Host).unwrap());
+    assert!(!standalone.page.motion_schedule().1.is_finite());
+    standalone.surface.now = 1.5;
+    standalone.step(&[], &[]);
+    assert_eq!(standalone.offset("pager").x, 0.);
+
+    let mut nested = Pointer::sized(r#"
+        state p = 0
+        ScrollView {
+            VStack(spacing: 0) {
+                Pager(selection: $p) {
+                    Rect().fillWidth().fillHeight().onDrop { }
+                    Rect().fillWidth().fillHeight()
+                }.frame(width: 200, height: 250).id("pager")
+                Rect().frame(width: 200, height: 400)
+            }
+        }.frame(width: 200, height: 200).id("outer")
+    "#, 200., 200.);
+    nested.surface.now = 1.0;
+    assert!(nested.page.drag_over(at(190., 190.), &contents, nested.surface, &mut Host).unwrap());
+    assert!(nested.page.motion_schedule().1.is_finite());
+    nested.surface.now = 1.3;
+    nested.step(&[], &[]);
+    assert_eq!(nested.offset("pager").x, 0.);
+    assert!(nested.offset("outer").y > 0.);
+}

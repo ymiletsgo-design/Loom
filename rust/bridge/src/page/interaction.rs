@@ -7626,6 +7626,70 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
+    fn row_drag_skips_a_pager_and_scrolls_an_outer_horizontal_scroll_view() {
+        use Input::Int;
+        install_field_host();
+        let standalone = hosted(r#"
+            state p = 0
+            VStack(alignment: .leading, spacing: 0) {
+                Pager(selection: $p) {
+                    HStack(spacing: 0) {
+                        for n in range(5) key n { Rect().frame(width: 40, height: 40) }.onMove {}
+                    }
+                    Rect().fillWidth().fillHeight()
+                }.frame(width: 200, height: 40).id("pager")
+                Spacer()
+            }.frame(width: 200, height: 200)
+        "#);
+        row_input(standalone, 0., &[Int(0), Int(20), Int(20), Int(1)]);
+        row_input(standalone, 0., &[Int(6), Int(210), Int(20), Int(4)]);
+        {
+            let handle = find::<PageHandle>(standalone).unwrap();
+            let guard = handle.lock().unwrap();
+            let page = &guard.as_ref().unwrap().page;
+            assert!(page.lifted_row_hole().is_some());
+            let pager = page.named_instance("pager").unwrap();
+            let id = page.session().instances()[pager as usize].identity;
+            assert_eq!(page.scroll_offsets(id).unwrap().0.x, 0.);
+        }
+        assert!(crate::free(standalone));
+
+        let nested = hosted(r#"
+            state p = 0
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        Pager(selection: $p) {
+                            HStack(spacing: 0) {
+                                for n in range(6) key n { Rect().frame(width: 40, height: 40) }.onMove {}
+                            }
+                            Rect().fillWidth().fillHeight()
+                        }.frame(width: 240, height: 40).id("pager")
+                        Rect().frame(width: 200, height: 40)
+                    }
+                }.frame(width: 160, height: 40).id("outer")
+                Spacer()
+            }.frame(width: 200, height: 200)
+        "#);
+        row_input(nested, 0., &[Int(0), Int(20), Int(20), Int(1)]);
+        row_input(nested, 0., &[Int(6), Int(170), Int(20), Int(4)]);
+        {
+            let handle = find::<PageHandle>(nested).unwrap();
+            let guard = handle.lock().unwrap();
+            let page = &guard.as_ref().unwrap().page;
+            assert!(page.lifted_row_hole().is_some());
+            let offset_of = |name: &str| {
+                let at = page.named_instance(name).unwrap();
+                let id = page.session().instances()[at as usize].identity;
+                page.scroll_offsets(id).unwrap().0.x
+            };
+            assert_eq!(offset_of("pager"), 0.);
+            assert!(offset_of("outer") > 0.);
+        }
+        assert!(crate::free(nested));
+    }
+
+    #[test]
     fn row_lift_follows_a_scroll_path_and_stops_at_the_start_of_a_strip() {
         use Input::{Bool, Int};
         install_field_host();

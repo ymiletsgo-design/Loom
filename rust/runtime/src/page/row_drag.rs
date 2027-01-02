@@ -432,7 +432,7 @@ impl Page<'_> {
         let tree = &self.layout.layout.tree;
         let kind = if drag.mode.horizontal { Kind::HScroll } else { Kind::Scroll };
         let mut at = container;
-        while at != NIL && tree.n(at).kind != kind {
+        while at != NIL && (tree.n(at).kind != kind || tree.is_pager(at)) {
             at = tree.n(at).parent;
         }
         (at != NIL).then_some(at)
