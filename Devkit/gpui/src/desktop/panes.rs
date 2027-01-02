@@ -4645,6 +4645,45 @@ mod tests {
     }
 
     #[test]
+    fn the_host_hears_its_scroll_finish_while_the_page_shows_a_menu() {
+        use gpui::TouchPhase::{Cancelled, Ended, Moved, Started};
+        two(|cx, _, _| {
+            for (id, answer, last, expected) in [(7, 1, Ended, Some(2)), (8, 1, Cancelled, Some(3)), (9, 0, Ended, None)] {
+                let page = page_of(id.into(), "state draft = \"word\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+                VIEWS.set(vec![(id.into(), Vec::new())]);
+                loom_host_open_window(id, c"Page".into(), 400., 600., false, false, page);
+                cx.update(window::open_asked);
+                cx.run_until_parked();
+                let window = handle(id).unwrap();
+                let mut visual = VisualTestContext::from_window(window, cx);
+                visual.update(|window, _| window.activate_window());
+                cx.run_until_parked();
+                draw(cx, window);
+                let position = point(px(200.), px(300.));
+                let turn = |touch_phase, dy| gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))), touch_phase, ..Default::default() };
+                let wheel = || offers().into_iter().filter(|told| told[1] == 1).map(|told| told[2]).collect::<Vec<_>>();
+                OFFERS.set(Some(vec![answer]));
+                offers();
+                visual.simulate_event(turn(Started, -10.));
+                assert_eq!(wheel(), [0]);
+                OFFERS.set(Some(vec![0]));
+                visual.simulate_mouse_down(position, MouseButton::Right, Default::default());
+                visual.simulate_mouse_up(position, MouseButton::Right, Default::default());
+                cx.run_until_parked();
+                draw(cx, window);
+                assert!(loom_bridge::with_page(page, |page| page.edit_menus().open().is_some()).unwrap());
+                visual.simulate_event(turn(Moved, -5.));
+                visual.simulate_event(turn(last, 0.));
+                visual.simulate_event(turn(Cancelled, 0.));
+                assert_eq!(wheel(), expected.into_iter().collect::<Vec<_>>());
+                VIEWS.take();
+                OFFERS.take();
+                assert!(loom_bridge::loom_bridge_free(page));
+            }
+        });
+    }
+
+    #[test]
     fn a_pointer_over_an_open_menu_is_the_page_s_unless_the_host_keeps_it() {
         two(|cx, _, _| {
             for (id, answer, heard) in [(7, 0, 0), (8, 2, 1)] {

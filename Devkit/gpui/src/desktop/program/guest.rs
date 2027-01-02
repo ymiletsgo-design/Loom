@@ -527,7 +527,9 @@ impl Page {
     pub(super) fn host_takes_wheel(&self, turn: Turn, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) -> bool {
         let is_end = matches!(turn, Turn::Ended | Turn::Cancelled);
         let is_finger = is_precise && if is_end { self.0.host.finger.take() } else { self.0.host.finger.get() };
-        if is_end && !self.0.host.scrolls.take() || self.has_popup() || self.shows_menu() {
+        if is_end {
+            if !self.0.host.scrolls.take() { return false; }
+        } else if self.has_popup() || self.shows_menu() {
             return false;
         }
         let is_first_step = if turn == Turn::Glide { !self.0.host.glid.replace(by != [0.; 2]) } else { is_finger && turn == Turn::First };
