@@ -65,6 +65,43 @@ fn right_click(page: &Page, x: f32, y: f32) {
     page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
 }
 
+#[test]
+fn leaving_the_window_unlights_the_edit_menu_until_the_pointer_returns() {
+    let source = r#"state text = "word"
+        TextField("Name", text: $text).frame(width: 300, height: 40)"#;
+    film(source, [300., 200.], |index, page| {
+        if index == 0 {
+            right_click(page, 40., 100.);
+            return true;
+        }
+        if index == 7 {
+            assert_eq!(menu_and_selection(page), (Vec::new(), Some(0..4)));
+            return false;
+        }
+        let (row, selected) = page.with(|page| {
+            let menu = page.edit_menus().open().unwrap();
+            let row = menu.rows.iter().position(|row| row.title == "Select All").unwrap();
+            (menu.rows[row].frame, menu.selected == Some(row))
+        }).unwrap();
+        let x = (row.x + row.width / 2.) as f32;
+        let y = (row.y + row.height / 2.) as f32;
+        match index {
+            1 => mouse_at(page, x, y, false),
+            2 | 3 => {
+                assert_eq!(selected, index == 2);
+                page.input(PlatformInput::MouseExited(MouseExitEvent { position: at(x, y), pressed_button: None, modifiers: Modifiers::default() }));
+            }
+            4 => {
+                assert!(!selected);
+                mouse_at(page, x, y, false);
+            }
+            5 => assert!(selected),
+            _ => click(page, x, y),
+        }
+        true
+    });
+}
+
 fn menu_widths(page: &Page) -> (f64, Vec<(String, f64)>) {
     page.with(|page| {
         let menu = page.edit_menus().open().unwrap();

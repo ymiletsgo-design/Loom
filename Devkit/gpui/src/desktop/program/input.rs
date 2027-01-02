@@ -737,6 +737,9 @@ impl Page {
             return self.point_at_popup(kind, at, button, clicks, modifiers);
         }
         if self.shows_menu() {
+            if kind == 3 {
+                return self.leave(None);
+            }
             hands.pointer.set(Some(at));
             return self.point_at_menu(kind, at);
         }
