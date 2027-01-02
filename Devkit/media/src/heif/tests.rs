@@ -494,3 +494,40 @@ fn every_cut_and_changed_byte_of_a_container_is_read_safely() {
         }
     }
 }
+
+#[test]
+fn unpremultiply_matches_division_for_every_channel_alpha_pair_and_tail_length() {
+    let reference = |pixels: &mut [u8]| {
+        for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {
+            let alpha = u32::from(*a);
+            for channel in [r, g, b] {
+                let value = u32::from(*channel) * 255 + alpha / 2;
+                *channel = value.checked_div(alpha).unwrap_or_default().min(255) as u8;
+            }
+        }
+    };
+    let mut actual = Vec::with_capacity(256 * 256 * 4);
+    for alpha in 0u8..=255 {
+        for channel in 0u8..=255 {
+            actual.extend_from_slice(&[channel, 255 - channel, channel ^ 0x5a, alpha]);
+        }
+    }
+    let mut expected = actual.clone();
+    reference(&mut expected);
+    unpremultiply(&mut actual);
+    assert_eq!(actual, expected);
+
+    for len in 0..=67 {
+        let mut actual: Vec<u8> = (0..len)
+            .map(|i| match i % 4 {
+                3 if i < 32 => 255,
+                3 => ((i * 37) % 256) as u8,
+                _ => ((i * 73 + 19) % 256) as u8,
+            })
+            .collect();
+        let mut expected = actual.clone();
+        reference(&mut expected);
+        unpremultiply(&mut actual);
+        assert_eq!(actual, expected, "len {len}");
+    }
+}

@@ -693,15 +693,46 @@ impl Picture {
         }
         canvas.pixels = pixels.ok_or_else(failed)?;
         if self.premultiplied {
-            for [r, g, b, a] in canvas.pixels.as_chunks_mut::<4>().0 {
-                let alpha = u32::from(*a);
-                for channel in [r, g, b] {
-                    let value = u32::from(*channel) * 255 + alpha / 2;
-                    *channel = value.checked_div(alpha).unwrap_or_default().min(255) as u8;
-                }
-            }
+            unpremultiply(&mut canvas.pixels);
         }
         Media::photo(canvas).ok_or_else(failed)
+    }
+}
+
+const UNPREMULTIPLY: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut alpha = 1usize;
+    while alpha < 256 {
+        table[alpha] = ((255 * (1 << 16)) + alpha - 1) as u32 / alpha as u32;
+        alpha += 1;
+    }
+    table
+};
+
+fn unpremultiply_pixel([r, g, b, a]: &mut [u8; 4]) {
+    let scale = UNPREMULTIPLY[usize::from(*a)];
+    *r = ((u32::from(*r) * scale + 32_768) >> 16).min(255) as u8;
+    *g = ((u32::from(*g) * scale + 32_768) >> 16).min(255) as u8;
+    *b = ((u32::from(*b) * scale + 32_768) >> 16).min(255) as u8;
+}
+
+fn unpremultiply(pixels: &mut [u8]) {
+    let (groups, rest) = pixels.as_chunks_mut::<32>();
+    for group in groups {
+        let (chunk, _) = group.as_chunks_mut::<4>();
+        let mut all_opaque = 255u8;
+        for pixel in chunk.iter() {
+            all_opaque &= pixel[3];
+        }
+        if all_opaque == 255 {
+            continue;
+        }
+        for pixel in chunk {
+            unpremultiply_pixel(pixel);
+        }
+    }
+    for pixel in rest.as_chunks_mut::<4>().0 {
+        unpremultiply_pixel(pixel);
     }
 }
 
