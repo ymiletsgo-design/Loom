@@ -1,4 +1,5 @@
 use super::{super::{drops, held_keys}, Asks, Input, Page, Point, guest::DRAG, input::{Reader, point}, running, waiting::Typed};
+use loom_bridge::commands::typing;
 
 const FILES: i64 = 1;
 const IMAGE: i64 = 2;
@@ -129,14 +130,23 @@ impl Page {
     }
 
     fn give_drop(&self, phase: &str, at: [f64; 2], Dropped { kinds, paths, text, .. }: &Dropped, told: &mut Vec<Self>) -> bool {
+        let [x, y] = point(at);
+        let field = *kinds == TEXT && phase != "leave" && self.ask(&[Input::Text("textDrop"), x, y]).is_some_and(|reply| reply.first() == Some(&1));
+        let over_field = field && phase == "over";
+        let phase = if over_field { "leave" } else { phase };
+        if field && phase == "land" && self.touch(at, 0, &[Input::Int(typing::PASTE), Input::Text(text), x, y]) {
+            if let Some(window) = running() {
+                window.hand_to(self);
+            }
+            return true;
+        }
         let board = if paths.is_empty() && *kinds != 0 { drops::board() } else { "" };
         let paths = paths.iter().map(|path| Input::Text(path)).collect::<Vec<_>>();
-        let [x, y] = point(at);
         let command = [Input::Text("drop"), Input::Text(phase), x, y, Input::Int(*kinds), Input::List(&paths), Input::Text(text), Input::Text(board)];
         let reply = loom_bridge::command_page(self.0.id, &command);
         self.collect();
         told.push(self.clone());
-        reply.is_some_and(|reply| reply.last() == Some(&1))
+        over_field || reply.is_some_and(|reply| reply.last() == Some(&1))
     }
 
     pub(super) fn release_key(&self, name: Input<'_>) {

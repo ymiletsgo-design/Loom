@@ -1,6 +1,46 @@
 use super::*;
 use gpui::{ClipboardEntry, ClipboardItem, ExternalContentKinds, FileDropEvent, Image, ImageFormat};
 
+#[test]
+fn dropped_text_gives_the_inner_field_the_next_keys() {
+    for (disabled, image) in [(false, false), (true, false), (false, true)] {
+        let heard = Heard::default();
+        let field = TYPES.replace(".onChange", &format!(".disabled({disabled}).onChange"));
+        let (outer, _) = film(HOLDS_TWO, [200., 120.], |index, page| {
+            let position = at(4., 55.);
+            match index {
+                0 => _ = put_inside(page, "one", &field, &heard, "one"),
+                1 => click(page, 20., 20.),
+                2 => {
+                    let kinds = ExternalContentKinds { image, text: true };
+                    page.input(PlatformInput::FileDrop(FileDropEvent::ContentEntered { position, kinds }));
+                    page.input(PlatformInput::FileDrop(FileDropEvent::Pending { position }));
+                }
+                3 => {
+                    let mut item = ClipboardItem::new_string("猫".to_owned());
+                    if image {
+                        item.entries.push(ClipboardEntry::Image(Image::from_bytes(ImageFormat::PNG, vec![1, 2])));
+                    }
+                    page.input(PlatformInput::FileDrop(FileDropEvent::ContentSubmit { position, item }));
+                }
+                4 => press(page, "right"),
+                5 => press(page, "b"),
+                6 if !disabled && !image => click(page, 20., 20.),
+                7 => press(page, "c"),
+                _ => return false,
+            }
+            true
+        });
+        if disabled || image {
+            assert_eq!(heard.take(), Vec::<String>::new());
+            assert_eq!(outer, [r#"typed Text("b")"#]);
+        } else {
+            assert_eq!(heard.take(), [r#"one typed Text("猫")"#, r#"one typed Text("猫b")"#]);
+            assert_eq!(outer, [r#"typed Text("c")"#]);
+        }
+    }
+}
+
 thread_local! {
     static WRITTEN: RefCell<Vec<(bool, Option<Vec<u8>>)>> = const { RefCell::new(Vec::new()) };
 }
